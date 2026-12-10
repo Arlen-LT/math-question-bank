@@ -55,6 +55,7 @@ load_dotenv(ENV_FILE)
 from mathbank.ai_timeouts import AI_REQUEST_TIMEOUT_SECONDS
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS
 from mathbank.processing_limits import LIMITS, public_processing_limits
+from mathbank.settings_api import create_settings_router, get_settings
 from mathbank.classification_policy import resolve_classification_policy, public_classification_policy
 
 from mathbank.database import (
@@ -67,8 +68,6 @@ from mathbank.database import (
     KnowledgePointCurriculum,
     QuestionSubKnowledge,
     QuestionFingerprint as StoredQuestionFingerprint,
-    Paper,
-    PaperQuestion,
     engine,
     get_db,
     init_db,
@@ -76,8 +75,11 @@ from mathbank.database import (
 )
 from mathbank.sub_knowledge import detect_curriculum_version, normalize_sub_knowledge
 from mathbank.question_reads import find_association_candidates, question_summary_load_options
+from mathbank.question_delete_api import create_question_delete_router
 from mathbank.question_queries import QuestionReadSnapshot, page_questions
 from mathbank.agent_api import create_agent_router
+from mathbank.paper_api import PaperExportValidationError, create_paper_router, prepare_paper_export_questions
+from mathbank.paper_layout import paper_layout_head
 from mathbank.knowledge_points import (
     apply_knowledge_point_filters,
     create_local_point,
@@ -92,9 +94,7 @@ from mathbank.ai_classification import (
     CLASSIFICATION_TIMEOUT_SECONDS, build_classification_user_message, parse_classification_response,
 )
 from mathbank.question_references import (
-    export_reference_text,
     reference_payloads,
-    refresh_reference_targets_for_labels,
     sync_question_references,
     sync_question_source_labels,
 )
@@ -239,7 +239,6 @@ from mathbank.ocr_figure_review import review_single_ocr_figures, review_tikz_pr
 from mathbank.question_types import (
     detect_structured_question_form,
     normalize_ai_question_form,
-    normalize_section_order,
 )
 import shutil
 from mathbank.pdf_inspector_helper import (
@@ -931,7 +930,7 @@ def read_index():
         
         # Inject dynamic cache-busting version parameter based on file mtime
         js_files = [
-            "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "word-import-queue.js",
+            "api.js", "editor.js", "ocr.js", "import.js", "document-import-session.js", "document-import-queue.js",
             "paper.js", "dashboard.js", "workspace.js", "qa-data.js", "qa.js",
         ]
         for js in js_files:
@@ -953,7 +952,7 @@ def read_index():
             
         # Inject the token and server_instance_id directly into index.html to bypass any cookie blocking policies
         token_script = f'<script>window.__localToken = "{LOCAL_TOKEN}"; window.__serverInstanceId = "{SERVER_INSTANCE_ID}"; window.__qaEnabled = {json.dumps(qa_enabled)}; window.__pdfCloudOnly = {json.dumps(PDF_CLOUD_ONLY)}; window.__processingLimits = {json.dumps(public_processing_limits())};</script>'
-        html_content = html_content.replace('<head>', f'<head>\n    {token_script}')
+        html_content = html_content.replace('<head>', f'<head>\n    {token_script}\n    {paper_layout_head()}')
         html_content = html_content.replace('</body>', '<script src="/static/js/storage-status.js"></script></body>')
             
         res = HTMLResponse(content=html_content)
@@ -1696,361 +1695,7 @@ def ai_solve(
 
 # ----------------- Save ENV Settings from UI -----------------
 
-@app.get("/api/settings")
-def get_settings():
-    from mathbank.mineru_api import MINERU_API_DOCS, MINERU_HOMEPAGE, mineru_api_token, mineru_pdf_figures_enabled
-
-    ds_key = os.getenv("DEEPSEEK_API_KEY", "")
-    sf_key = os.getenv("SILICONFLOW_API_KEY", "")
-    ali_key = os.getenv("ALI_BAILIAN_API_KEY", "")
-    
-    # 兼容老版 ZHONGZHAN 环境变量
-    zz_gpt_key = os.getenv("ZHONGZHAN_GPT_API_KEY") or os.getenv("ZHONGZHAN_API_KEY", "")
-    zz_gpt_base = os.getenv("ZHONGZHAN_GPT_BASE_URL") or os.getenv("ZHONGZHAN_BASE_URL", "")
-    zz_gpt_ocr_model = os.getenv("ZHONGZHAN_GPT_OCR_MODEL") or os.getenv("ZHONGZHAN_OCR_MODEL", "gpt-4o")
-    
-    zz_claude_key = os.getenv("ZHONGZHAN_CLAUDE_API_KEY", "")
-    zz_claude_base = os.getenv("ZHONGZHAN_CLAUDE_BASE_URL", "")
-    zz_claude_ocr_model = os.getenv("ZHONGZHAN_CLAUDE_OCR_MODEL", "claude-3-5-sonnet")
-    
-    prefer_engine = os.getenv("OCR_PREFER_ENGINE", "siliconflow")
-    ds_model = os.getenv("DEEPSEEK_OCR_MODEL") or "deepseek-flash"
-    sf_model = os.getenv("SILICONFLOW_OCR_MODEL", "Qwen/Qwen3-VL-8B-Instruct")
-    ali_model = os.getenv("ALI_BAILIAN_OCR_MODEL", "qwen3.7-flash")
-    prefer_solve_model = os.getenv("PREFER_SOLVE_MODEL", "deepseek-v4-pro")
-    prefer_parse_model = os.getenv("PREFER_PARSE_MODEL", "deepseek-flash")
-    prefer_classify_model = os.getenv("PREFER_CLASSIFY_MODEL") or os.getenv("DEEPSEEK_CLASSIFY_MODEL", "deepseek-flash")
-    prefer_draw_model = os.getenv("PREFER_DRAW_MODEL", "Qwen/Qwen3-VL-32B-Instruct")
-    
-    masked_ds = ""
-    if ds_key:
-        masked_ds = ds_key[:4] + "••••" + ds_key[-4:] if len(ds_key) > 8 else "••••••••"
-        
-    masked_sf = ""
-    if sf_key:
-        masked_sf = sf_key[:4] + "••••" + sf_key[-4:] if len(sf_key) > 8 else "••••••••"
-        
-    masked_ali = ""
-    if ali_key:
-        masked_ali = ali_key[:4] + "••••" + ali_key[-4:] if len(ali_key) > 8 else "••••••••"
-
-    masked_zz_gpt = ""
-    if zz_gpt_key:
-        masked_zz_gpt = zz_gpt_key[:4] + "••••" + zz_gpt_key[-4:] if len(zz_gpt_key) > 8 else "••••••••"
-        
-    masked_zz_claude = ""
-    if zz_claude_key:
-        masked_zz_claude = zz_claude_key[:4] + "••••" + zz_claude_key[-4:] if len(zz_claude_key) > 8 else "••••••••"
-        
-    return {
-        "zhongzhan_gpt_api_protocol": os.getenv("ZHONGZHAN_GPT_API_PROTOCOL") or "auto",
-        "zhongzhan_claude_api_protocol": os.getenv("ZHONGZHAN_CLAUDE_API_PROTOCOL") or "auto",
-        "deepseek_key": masked_ds,
-        "mineru_api_token": "••••••••" if mineru_api_token() else "",
-        "mineru_pdf_figures": mineru_pdf_figures_enabled(),
-        "mineru_homepage": MINERU_HOMEPAGE,
-        "mineru_api_docs": MINERU_API_DOCS,
-        "siliconflow_key": masked_sf,
-        "ali_bailian_key": masked_ali,
-        "zhongzhan_gpt_key": masked_zz_gpt,
-        "zhongzhan_gpt_base_url": zz_gpt_base,
-        "zhongzhan_gpt_ocr_model": zz_gpt_ocr_model,
-        "zhongzhan_claude_key": masked_zz_claude,
-        "zhongzhan_claude_base_url": zz_claude_base,
-        "zhongzhan_claude_ocr_model": zz_claude_ocr_model,
-        "prefer_engine": prefer_engine,
-        "deepseek_model": ds_model,
-        "siliconflow_model": sf_model,
-        "ali_bailian_model": ali_model,
-        "prefer_solve_model": prefer_solve_model,
-        "prefer_parse_model": prefer_parse_model,
-        "prefer_classify_model": prefer_classify_model,
-        "prefer_draw_model": prefer_draw_model,
-        "request_timeouts": {
-            "ai_seconds": AI_REQUEST_TIMEOUT_SECONDS,
-            "document_seconds": DOCUMENT_AI_TIMEOUT_SECONDS,
-        },
-        "processing_limits": public_processing_limits(),
-        "classification_policy": public_classification_policy(),
-    }
-
-@app.post("/api/settings/save")
-def save_settings(
-    zhongzhan_gpt_api_protocol: Optional[str] = Form(None),
-    zhongzhan_claude_api_protocol: Optional[str] = Form(None),
-    deepseek_key: str = Form(""),
-    siliconflow_key: str = Form(""),
-    ali_bailian_key: str = Form(""),
-    zhongzhan_gpt_key: str = Form(""),
-    zhongzhan_gpt_base_url: str = Form(""),
-    zhongzhan_gpt_ocr_model: str = Form(""),
-    zhongzhan_claude_key: str = Form(""),
-    zhongzhan_claude_base_url: str = Form(""),
-    zhongzhan_claude_ocr_model: str = Form(""),
-    prefer_engine: str = Form("siliconflow"),
-    deepseek_model: str | None = Form(None),
-    siliconflow_model: str = Form("Qwen/Qwen3-VL-8B-Instruct"),
-    ali_bailian_model: str = Form("qwen3.7-flash"),
-    prefer_solve_model: str = Form("deepseek-v4-pro"),
-    prefer_parse_model: str = Form("deepseek-flash"),
-    prefer_classify_model: str = Form("deepseek-flash"),
-    prefer_draw_model: str = Form("Qwen/Qwen3-VL-32B-Instruct"),
-    classify_quality: Optional[str] = Form(None),
-    mineru_api_token_value: Optional[str] = Form(None, alias="mineru_api_token"),
-    mineru_pdf_figures: Optional[bool] = Form(None),
-):
-    from mathbank.mineru_api import MineruAPIError, mineru_api_token, mineru_pdf_figures_enabled, validate_mineru_api_token
-
-    mineru_updates = {}
-    relay_updates = {}
-    for field, value in (("ZHONGZHAN_GPT_API_PROTOCOL", zhongzhan_gpt_api_protocol),
-                         ("ZHONGZHAN_CLAUDE_API_PROTOCOL", zhongzhan_claude_api_protocol)):
-        if isinstance(value, str):
-            value = value.strip().lower()
-            if value not in {"auto", "chat_completions", "responses"}:
-                return JSONResponse({"status": "error", "message": "中转站协议须为 auto、chat_completions 或 responses。"}, status_code=400)
-            relay_updates[field] = value
-    from urllib.parse import urlsplit
-    for value in (zhongzhan_gpt_base_url, zhongzhan_claude_base_url):
-        if value:
-            try:
-                parsed = urlsplit(value)
-                valid = (parsed.scheme in {"http", "https"} and parsed.hostname
-                         and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment)
-                parsed.port
-            except ValueError:
-                valid = False
-            if not valid:
-                return JSONResponse({"status": "error", "message": "中转站地址须为不含凭据或查询参数的 HTTP(S) 基础地址或完整接口地址。"}, status_code=400)
-    try:
-        if isinstance(mineru_api_token_value, str) or type(mineru_pdf_figures) is bool:
-            token = mineru_api_token()
-            if isinstance(mineru_api_token_value, str) and mineru_api_token_value != "••••••••":
-                token = validate_mineru_api_token(mineru_api_token_value)
-            enabled = mineru_pdf_figures if type(mineru_pdf_figures) is bool else mineru_pdf_figures_enabled()
-            if enabled and not token:
-                raise MineruAPIError("请先填写 MinerU API Token 再开启 PDF 配图定位。")
-            mineru_updates = {"MINERU_API_TOKEN": token, "MINERU_PDF_FIGURES": str(enabled).lower()}
-    except MineruAPIError as exc:
-        return JSONResponse(content={"status": "error", "message": str(exc)}, status_code=400)
-    try:
-        selected_quality = resolve_classification_policy(
-            mode=classify_quality if isinstance(classify_quality, str) else None).mode
-    except ValueError as exc:
-        return JSONResponse(content={"status": "error", "message": str(exc)}, status_code=400)
-    try:
-        # Older clients and other OCR providers may omit this new field.
-        deepseek_model = deepseek_model or os.getenv("DEEPSEEK_OCR_MODEL") or "deepseek-flash"
-        settings_values = {
-            "deepseek_key": deepseek_key,
-            "siliconflow_key": siliconflow_key,
-            "ali_bailian_key": ali_bailian_key,
-            "zhongzhan_gpt_key": zhongzhan_gpt_key,
-            "zhongzhan_gpt_base_url": zhongzhan_gpt_base_url,
-            "zhongzhan_gpt_ocr_model": zhongzhan_gpt_ocr_model,
-            "zhongzhan_claude_key": zhongzhan_claude_key,
-            "zhongzhan_claude_base_url": zhongzhan_claude_base_url,
-            "zhongzhan_claude_ocr_model": zhongzhan_claude_ocr_model,
-            "prefer_engine": prefer_engine,
-            "deepseek_model": deepseek_model,
-            "siliconflow_model": siliconflow_model,
-            "ali_bailian_model": ali_bailian_model,
-            "prefer_solve_model": prefer_solve_model,
-            "prefer_parse_model": prefer_parse_model,
-            "prefer_classify_model": prefer_classify_model,
-            "prefer_draw_model": prefer_draw_model,
-            "classify_quality": selected_quality,
-        }
-        if any("\r" in value or "\n" in value for value in settings_values.values()):
-            raise ValueError("配置值不能包含换行符。")
-
-        # If masked, preserve current key
-        if "••••" in deepseek_key:
-            deepseek_key = os.getenv("DEEPSEEK_API_KEY", "")
-        if "••••" in siliconflow_key:
-            siliconflow_key = os.getenv("SILICONFLOW_API_KEY", "")
-        if "••••" in ali_bailian_key:
-            ali_bailian_key = os.getenv("ALI_BAILIAN_API_KEY", "")
-        if "••••" in zhongzhan_gpt_key:
-            zhongzhan_gpt_key = os.getenv("ZHONGZHAN_GPT_API_KEY") or os.getenv("ZHONGZHAN_API_KEY", "")
-        if "••••" in zhongzhan_claude_key:
-            zhongzhan_claude_key = os.getenv("ZHONGZHAN_CLAUDE_API_KEY", "")
-            
-        # Read current .env
-        env_lines = []
-        if ENV_FILE.exists():
-            with ENV_FILE.open("r", encoding="utf-8") as f:
-                env_lines = f.readlines()
-        
-        keys_replaced = {
-            "DEEPSEEK_API_KEY": False,
-            "DEEPSEEK_OCR_MODEL": False,
-            "SILICONFLOW_API_KEY": False,
-            "ALI_BAILIAN_API_KEY": False,
-            "ZHONGZHAN_GPT_API_KEY": False,
-            "ZHONGZHAN_GPT_BASE_URL": False,
-            "ZHONGZHAN_GPT_OCR_MODEL": False,
-            "ZHONGZHAN_CLAUDE_API_KEY": False,
-            "ZHONGZHAN_CLAUDE_BASE_URL": False,
-            "ZHONGZHAN_CLAUDE_OCR_MODEL": False,
-            "OCR_PREFER_ENGINE": False,
-            "SILICONFLOW_OCR_MODEL": False,
-            "ALI_BAILIAN_OCR_MODEL": False,
-            "PREFER_SOLVE_MODEL": False,
-            "PREFER_PARSE_MODEL": False,
-            "PREFER_CLASSIFY_MODEL": False,
-            "MATHBANK_CLASSIFY_MODE": False,
-            "PREFER_DRAW_MODEL": False
-        }
-        new_lines = []
-        
-        for line in env_lines:
-            line_strip = line.strip()
-            if line_strip.removeprefix("export ").partition("=")[0].strip() in {**mineru_updates, **relay_updates}:
-                continue
-            # Skip old Pix2Text settings to clean .env
-            if line_strip.startswith("PIX2TEXT_API_KEY=") or line_strip.startswith("PIX2TEXT_SERVER_TYPE="):
-                continue
-                
-            if line_strip.startswith("DEEPSEEK_API_KEY="):
-                new_lines.append(f"DEEPSEEK_API_KEY={deepseek_key}\n")
-                keys_replaced["DEEPSEEK_API_KEY"] = True
-            elif line_strip.startswith("DEEPSEEK_OCR_MODEL="):
-                new_lines.append(f"DEEPSEEK_OCR_MODEL={deepseek_model}\n")
-                keys_replaced["DEEPSEEK_OCR_MODEL"] = True
-            elif line_strip.startswith("SILICONFLOW_API_KEY="):
-                new_lines.append(f"SILICONFLOW_API_KEY={siliconflow_key}\n")
-                keys_replaced["SILICONFLOW_API_KEY"] = True
-            elif line_strip.startswith("ALI_BAILIAN_API_KEY="):
-                new_lines.append(f"ALI_BAILIAN_API_KEY={ali_bailian_key}\n")
-                keys_replaced["ALI_BAILIAN_API_KEY"] = True
-            elif line_strip.startswith("ZHONGZHAN_GPT_API_KEY="):
-                new_lines.append(f"ZHONGZHAN_GPT_API_KEY={zhongzhan_gpt_key}\n")
-                keys_replaced["ZHONGZHAN_GPT_API_KEY"] = True
-            elif line_strip.startswith("ZHONGZHAN_GPT_BASE_URL="):
-                new_lines.append(f"ZHONGZHAN_GPT_BASE_URL={zhongzhan_gpt_base_url}\n")
-                keys_replaced["ZHONGZHAN_GPT_BASE_URL"] = True
-            elif line_strip.startswith("ZHONGZHAN_GPT_OCR_MODEL="):
-                new_lines.append(f"ZHONGZHAN_GPT_OCR_MODEL={zhongzhan_gpt_ocr_model}\n")
-                keys_replaced["ZHONGZHAN_GPT_OCR_MODEL"] = True
-            elif line_strip.startswith("ZHONGZHAN_CLAUDE_API_KEY="):
-                new_lines.append(f"ZHONGZHAN_CLAUDE_API_KEY={zhongzhan_claude_key}\n")
-                keys_replaced["ZHONGZHAN_CLAUDE_API_KEY"] = True
-            elif line_strip.startswith("ZHONGZHAN_CLAUDE_BASE_URL="):
-                new_lines.append(f"ZHONGZHAN_CLAUDE_BASE_URL={zhongzhan_claude_base_url}\n")
-                keys_replaced["ZHONGZHAN_CLAUDE_BASE_URL"] = True
-            elif line_strip.startswith("ZHONGZHAN_CLAUDE_OCR_MODEL="):
-                new_lines.append(f"ZHONGZHAN_CLAUDE_OCR_MODEL={zhongzhan_claude_ocr_model}\n")
-                keys_replaced["ZHONGZHAN_CLAUDE_OCR_MODEL"] = True
-            elif line_strip.startswith("OCR_PREFER_ENGINE="):
-                new_lines.append(f"OCR_PREFER_ENGINE={prefer_engine}\n")
-                keys_replaced["OCR_PREFER_ENGINE"] = True
-            elif line_strip.startswith("SILICONFLOW_OCR_MODEL="):
-                new_lines.append(f"SILICONFLOW_OCR_MODEL={siliconflow_model}\n")
-                keys_replaced["SILICONFLOW_OCR_MODEL"] = True
-            elif line_strip.startswith("ALI_BAILIAN_OCR_MODEL="):
-                new_lines.append(f"ALI_BAILIAN_OCR_MODEL={ali_bailian_model}\n")
-                keys_replaced["ALI_BAILIAN_OCR_MODEL"] = True
-            elif line_strip.startswith("PREFER_SOLVE_MODEL="):
-                new_lines.append(f"PREFER_SOLVE_MODEL={prefer_solve_model}\n")
-                keys_replaced["PREFER_SOLVE_MODEL"] = True
-            elif line_strip.startswith("PREFER_PARSE_MODEL="):
-                new_lines.append(f"PREFER_PARSE_MODEL={prefer_parse_model}\n")
-                keys_replaced["PREFER_PARSE_MODEL"] = True
-            elif line_strip.startswith("PREFER_CLASSIFY_MODEL=") or line_strip.startswith("DEEPSEEK_CLASSIFY_MODEL="):
-                new_lines.append(f"PREFER_CLASSIFY_MODEL={prefer_classify_model}\n")
-                keys_replaced["PREFER_CLASSIFY_MODEL"] = True
-            elif line_strip.startswith("MATHBANK_CLASSIFY_MODE="):
-                new_lines.append(f"MATHBANK_CLASSIFY_MODE={selected_quality}\n")
-                keys_replaced["MATHBANK_CLASSIFY_MODE"] = True
-            elif line_strip.startswith("PREFER_DRAW_MODEL="):
-                new_lines.append(f"PREFER_DRAW_MODEL={prefer_draw_model}\n")
-                keys_replaced["PREFER_DRAW_MODEL"] = True
-            else:
-                new_lines.append(line)
-                
-        # Append keys if not replaced
-        if not keys_replaced["DEEPSEEK_API_KEY"]:
-            new_lines.append(f"DEEPSEEK_API_KEY={deepseek_key}\n")
-        if not keys_replaced["DEEPSEEK_OCR_MODEL"]:
-            new_lines.append(f"DEEPSEEK_OCR_MODEL={deepseek_model}\n")
-        if not keys_replaced["SILICONFLOW_API_KEY"]:
-            new_lines.append(f"SILICONFLOW_API_KEY={siliconflow_key}\n")
-        if not keys_replaced["ALI_BAILIAN_API_KEY"]:
-            new_lines.append(f"ALI_BAILIAN_API_KEY={ali_bailian_key}\n")
-        if not keys_replaced["ZHONGZHAN_GPT_API_KEY"]:
-            new_lines.append(f"ZHONGZHAN_GPT_API_KEY={zhongzhan_gpt_key}\n")
-        if not keys_replaced["ZHONGZHAN_GPT_BASE_URL"]:
-            new_lines.append(f"ZHONGZHAN_GPT_BASE_URL={zhongzhan_gpt_base_url}\n")
-        if not keys_replaced["ZHONGZHAN_GPT_OCR_MODEL"]:
-            new_lines.append(f"ZHONGZHAN_GPT_OCR_MODEL={zhongzhan_gpt_ocr_model}\n")
-        if not keys_replaced["ZHONGZHAN_CLAUDE_API_KEY"]:
-            new_lines.append(f"ZHONGZHAN_CLAUDE_API_KEY={zhongzhan_claude_key}\n")
-        if not keys_replaced["ZHONGZHAN_CLAUDE_BASE_URL"]:
-            new_lines.append(f"ZHONGZHAN_CLAUDE_BASE_URL={zhongzhan_claude_base_url}\n")
-        if not keys_replaced["ZHONGZHAN_CLAUDE_OCR_MODEL"]:
-            new_lines.append(f"ZHONGZHAN_CLAUDE_OCR_MODEL={zhongzhan_claude_ocr_model}\n")
-        if not keys_replaced["OCR_PREFER_ENGINE"]:
-            new_lines.append(f"OCR_PREFER_ENGINE={prefer_engine}\n")
-        if not keys_replaced["SILICONFLOW_OCR_MODEL"]:
-            new_lines.append(f"SILICONFLOW_OCR_MODEL={siliconflow_model}\n")
-        if not keys_replaced["ALI_BAILIAN_OCR_MODEL"]:
-            new_lines.append(f"ALI_BAILIAN_OCR_MODEL={ali_bailian_model}\n")
-        if not keys_replaced["PREFER_SOLVE_MODEL"]:
-            new_lines.append(f"PREFER_SOLVE_MODEL={prefer_solve_model}\n")
-        if not keys_replaced["PREFER_PARSE_MODEL"]:
-            new_lines.append(f"PREFER_PARSE_MODEL={prefer_parse_model}\n")
-        if not keys_replaced["PREFER_CLASSIFY_MODEL"]:
-            new_lines.append(f"PREFER_CLASSIFY_MODEL={prefer_classify_model}\n")
-        if not keys_replaced["MATHBANK_CLASSIFY_MODE"]:
-            new_lines.append(f"MATHBANK_CLASSIFY_MODE={selected_quality}\n")
-        if not keys_replaced["PREFER_DRAW_MODEL"]:
-            new_lines.append(f"PREFER_DRAW_MODEL={prefer_draw_model}\n")
-            
-        if mineru_updates:
-            if new_lines and not new_lines[-1].endswith("\n"):
-                new_lines[-1] += "\n"
-            new_lines.extend(f"{key}={value}\n" for key, value in mineru_updates.items())
-        if relay_updates:
-            if new_lines and not new_lines[-1].endswith("\n"):
-                new_lines[-1] += "\n"
-            for key, value in relay_updates.items():
-                quoted = value.replace("\\", "\\\\").replace("'", "\\'")
-                new_lines.append(f"{key}='{quoted}'\n")
-        write_private_text_atomic(ENV_FILE, "".join(new_lines))
-        os.environ.update(mineru_updates)
-        os.environ.update(relay_updates)
-
-        # Clean current process env
-        os.environ.pop("PIX2TEXT_API_KEY", None)
-        os.environ.pop("PIX2TEXT_SERVER_TYPE", None)
-        
-        os.environ["DEEPSEEK_API_KEY"] = deepseek_key
-        os.environ["DEEPSEEK_OCR_MODEL"] = deepseek_model
-        os.environ["SILICONFLOW_API_KEY"] = siliconflow_key
-        os.environ["ALI_BAILIAN_API_KEY"] = ali_bailian_key
-        os.environ["ZHONGZHAN_GPT_API_KEY"] = zhongzhan_gpt_key
-        os.environ["ZHONGZHAN_GPT_BASE_URL"] = zhongzhan_gpt_base_url
-        os.environ["ZHONGZHAN_GPT_OCR_MODEL"] = zhongzhan_gpt_ocr_model
-        os.environ["ZHONGZHAN_CLAUDE_API_KEY"] = zhongzhan_claude_key
-        os.environ["ZHONGZHAN_CLAUDE_BASE_URL"] = zhongzhan_claude_base_url
-        os.environ["ZHONGZHAN_CLAUDE_OCR_MODEL"] = zhongzhan_claude_ocr_model
-        
-        os.environ["OCR_PREFER_ENGINE"] = prefer_engine
-        os.environ["SILICONFLOW_OCR_MODEL"] = siliconflow_model
-        os.environ["ALI_BAILIAN_OCR_MODEL"] = ali_bailian_model
-        os.environ["PREFER_SOLVE_MODEL"] = prefer_solve_model
-        os.environ["PREFER_PARSE_MODEL"] = prefer_parse_model
-        os.environ["PREFER_CLASSIFY_MODEL"] = prefer_classify_model
-        os.environ["MATHBANK_CLASSIFY_MODE"] = selected_quality
-        os.environ["PREFER_DRAW_MODEL"] = prefer_draw_model
-        
-        return {"status": "success", "message": "API 与首选大模型配置已成功保存并即时生效！"}
-    except Exception as e:
-        return JSONResponse(
-            content={"status": "error", "message": f"保存配置失败: {str(e)}"},
-            status_code=500
-        )
+app.include_router(create_settings_router(get_env_file=lambda: ENV_FILE))
 
 # ----------------- Version & Update Check API -----------------
 
@@ -4363,75 +4008,11 @@ def remove_association(
         db.rollback()
         raise HTTPException(status_code=400, detail=f"解除关联失败: {str(e)}")
 
-@app.delete("/api/questions/{question_id}")
-@serialize_asset_lifecycle
-def delete_question(
-    question_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
-):
-    db_question = db.query(Question).filter(Question.id == question_id).first()
-    if not db_question:
-        raise HTTPException(status_code=404, detail="未找到对应的题目")
-        
-    image_paths_to_check = list(db_question.image_paths)
-    try:
-        from sqlalchemy import func
-        from mathbank.database import QuestionSourceLabel
-
-        affected_reference_labels = {
-            (row.book_key, row.label_key)
-            for row in db.query(QuestionSourceLabel).filter_by(question_id=question_id)
-        }
-
-        affected_paper_ids = [
-            paper_id
-            for (paper_id,) in db.query(PaperQuestion.paper_id)
-            .filter(PaperQuestion.question_id == question_id)
-            .distinct()
-            .all()
-        ]
-        if affected_paper_ids:
-            remaining_scores = dict(
-                db.query(
-                    PaperQuestion.paper_id,
-                    func.coalesce(func.sum(PaperQuestion.score), 0),
-                )
-                .filter(
-                    PaperQuestion.paper_id.in_(affected_paper_ids),
-                    PaperQuestion.question_id != question_id,
-                )
-                .group_by(PaperQuestion.paper_id)
-                .all()
-            )
-            for paper in db.query(Paper).filter(
-                Paper.id.in_(affected_paper_ids)
-            ):
-                paper.total_score = int(remaining_scores.get(paper.id, 0))
-        db.delete(db_question)
-        db.flush()
-        refresh_reference_targets_for_labels(db, affected_reference_labels)
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=f"删除题目失败: {str(e)}")
-
-    # The database delete is complete.  Image cleanup is intentionally
-    # best-effort so a locked/missing file cannot make the client believe the
-    # question still exists and submit a duplicate delete.
-    try:
-        delete_unreferenced_question_assets(db, image_paths_to_check)
-    except Exception as cleanup_exc:
-        print(
-            "[Storage Cleanup] Post-commit delete cleanup failed "
-            f"(type={type(cleanup_exc).__name__}); it will be retried by "
-            "the startup orphan cleanup."
-        )
-
-    # Auto export database to files for Git synchronization and AI referencing (Async Background Task)
-    schedule_database_export(background_tasks, operation="delete_question")
-
-    return {"status": "success", "message": "题目删除成功"}
+app.include_router(create_question_delete_router(
+    get_question_types=lambda: METADATA_CACHE.get("question_types", []),
+    delete_unreferenced_assets=lambda db, paths: delete_unreferenced_question_assets(db, paths),
+    schedule_database_export=schedule_database_export,
+))
 
 # ----------------- Category Hierarchy Autocomplete API -----------------
 
@@ -8385,262 +7966,14 @@ def clear_temp_crops(payload: dict):
 
 # ----------------- Paper Generation API Endpoints -----------------
 
-@app.get("/api/paper/questions")
-def get_paper_questions(ids: str = "", db: Session = Depends(get_db)):
-    """获取指定 ID 列表的完整题目数据（组卷试题篮批量拉取）"""
-    if not ids:
-        return {"status": "success", "data": []}
-    try:
-        id_list = [int(i.strip()) for i in ids.split(",") if i.strip().isdigit()]
-        if not id_list:
-            return {"status": "success", "data": []}
-        questions = db.query(Question).filter(Question.id.in_(id_list)).all()
-        q_map = {q.id: q.to_dict(get_active_version_code()) for q in questions}
-        refs_by_id = reference_payloads(db, questions)
-        seq_map = get_seq_mapping(db, id_list)
-        result = [
-            {**q_map[qid], "question_references": refs_by_id.get(qid, []), "seq_num": seq_map.get(qid)}
-            for qid in id_list
-            if qid in q_map
-        ]
-        return {"status": "success", "data": result}
-    except Exception as e:
-        return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
-
-@app.post("/api/paper/save")
-def save_paper(payload: dict, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """保存排版好的试卷，自增被选中题目的 usage_count"""
-    try:
-        if not isinstance(payload, dict):
-            raise ValueError("试卷数据格式不正确。")
-        title = str(payload.get("title", "未命名试卷")).strip()
-        subtitle = str(payload.get("subtitle", "")).strip()
-        paper_type = payload.get("paper_type", "exam")
-        questions_payload = payload.get("questions", [])
-
-        if not title or len(title) > 200 or len(subtitle) > 200:
-            raise ValueError("试卷标题不能为空，且标题与副标题均不能超过 200 字。")
-        if paper_type not in {"exam", "quiz", "exam_19"}:
-            raise ValueError("不支持的试卷模板。")
-        if not isinstance(questions_payload, list) or not questions_payload:
-            raise ValueError("试卷中至少需要包含一道题目。")
-        if len(questions_payload) > 200:
-            raise ValueError("单份试卷不能超过 200 道题。")
-
-        normalized_items = []
-        seen_question_ids = set()
-        for item in questions_payload:
-            if not isinstance(item, dict):
-                raise ValueError("试卷题目数据格式不正确。")
-            question_id = int(item.get("id"))
-            score = int(item.get("score", 5))
-            if question_id <= 0 or score < 0 or score > 100:
-                raise ValueError("题目 ID 或分值不在有效范围内。")
-            if question_id in seen_question_ids:
-                raise ValueError("同一道题不能在一份试卷中重复出现。")
-            seen_question_ids.add(question_id)
-            normalized_items.append((question_id, score))
-
-        questions = db.query(Question).filter(
-            Question.id.in_(seen_question_ids)
-        ).all()
-        question_map = {question.id: question for question in questions}
-        missing_ids = sorted(seen_question_ids - set(question_map))
-        if missing_ids:
-            raise ValueError("试卷中包含已删除或不存在的题目。")
-
-        total_score = sum(score for _question_id, score in normalized_items)
-        
-        meta = payload.get("metadata", {})
-        if not isinstance(meta, dict):
-            meta = {}
-        meta["show_secret"] = payload.get("show_secret", True)
-        meta["show_notice"] = payload.get("show_notice", True)
-        meta["section_order"] = normalize_section_order(payload.get("section_order", meta.get("section_order")))
-
-        paper = Paper(
-            title=title,
-            subtitle=subtitle,
-            paper_type=paper_type,
-            total_score=total_score,
-            metadata_json=json.dumps(meta)
-        )
-        db.add(paper)
-        db.flush()
-        
-        for idx, (qid, score) in enumerate(normalized_items):
-            pq = PaperQuestion(
-                paper_id=paper.id,
-                question_id=qid,
-                order_index=idx + 1,
-                score=score
-            )
-            db.add(pq)
-            question = question_map[qid]
-            question.usage_count = (question.usage_count or 0) + 1
-                
-        db.commit()
-        schedule_database_export(background_tasks, operation="save_paper")
-        return {"status": "success", "message": "试卷保存成功！", "paper_id": paper.id}
-    except (TypeError, ValueError) as e:
-        db.rollback()
-        return JSONResponse(
-            content={"status": "error", "message": str(e)}, status_code=400
-        )
-    except Exception as e:
-        db.rollback()
-        return JSONResponse(content={"status": "error", "message": f"保存试卷失败: {str(e)}"}, status_code=500)
-
-@app.get("/api/papers")
-def list_papers(db: Session = Depends(get_db)):
-    """获取所有历史试卷列表"""
-    try:
-        from sqlalchemy import func
-
-        rows = (
-            db.query(Paper, func.count(PaperQuestion.id))
-            .outerjoin(PaperQuestion, PaperQuestion.paper_id == Paper.id)
-            .group_by(Paper.id)
-            .order_by(Paper.created_at.desc())
-            .all()
-        )
-        result = []
-        for p, q_count in rows:
-            d = p.to_dict()
-            d["question_count"] = int(q_count)
-            result.append(d)
-        return {"status": "success", "data": result}
-    except Exception as e:
-        return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
-
-@app.get("/api/papers/{paper_id}")
-def get_paper_detail(paper_id: int, db: Session = Depends(get_db)):
-    """获取单张试卷的详细信息及关联题目列表（用于一键载入）"""
-    try:
-        paper = db.query(Paper).filter(Paper.id == paper_id).first()
-        if not paper:
-            return JSONResponse(content={"status": "error", "message": "试卷不存在"}, status_code=404)
-        
-        rows = (
-            db.query(PaperQuestion, Question)
-            .join(Question, Question.id == PaperQuestion.question_id)
-            .filter(PaperQuestion.paper_id == paper_id)
-            .order_by(PaperQuestion.order_index.asc())
-            .all()
-        )
-
-        questions_list = [
-            {
-                "id": question.id,
-                "score": paper_question.score,
-                "question": question.to_dict(get_active_version_code()),
-            }
-            for paper_question, question in rows
-        ]
-                
-        result = paper.to_dict()
-        result["questions"] = questions_list
-        return {"status": "success", "data": result}
-    except Exception as e:
-        return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
-
-@app.delete("/api/papers/{paper_id}")
-def delete_paper(paper_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """删除指定的历史试卷，并同步扣减关联题目的 usage_count"""
-    try:
-        paper = db.query(Paper).filter(Paper.id == paper_id).first()
-        if not paper:
-            return JSONResponse(content={"status": "error", "message": "试卷不存在"}, status_code=404)
-            
-        pqs = db.query(PaperQuestion).filter(PaperQuestion.paper_id == paper_id).all()
-        reference_counts = {}
-        for paper_question in pqs:
-            reference_counts[paper_question.question_id] = (
-                reference_counts.get(paper_question.question_id, 0) + 1
-            )
-        questions = db.query(Question).filter(
-            Question.id.in_(reference_counts)
-        ).all()
-        for question in questions:
-            if question.usage_count:
-                question.usage_count = max(
-                    0,
-                    question.usage_count - reference_counts.get(question.id, 0),
-                )
-                
-        db.query(PaperQuestion).filter(PaperQuestion.paper_id == paper_id).delete()
-        db.delete(paper)
-        db.commit()
-        schedule_database_export(background_tasks, operation="delete_paper")
-        return {"status": "success", "message": "试卷记录已成功删除"}
-    except Exception as e:
-        db.rollback()
-        return JSONResponse(content={"status": "error", "message": str(e)}, status_code=500)
-
-
-class PaperExportValidationError(ValueError):
-    """Raised when a paper export request cannot describe a complete paper."""
+app.include_router(create_paper_router(
+    get_active_version_code=get_active_version_code,
+    schedule_database_export=schedule_database_export,
+))
 
 
 def _prepare_paper_export_questions(questions_input, db: Session) -> list[dict]:
-    """Validate an export cart and hydrate every referenced question in order."""
-    if not isinstance(questions_input, list) or not questions_input:
-        raise PaperExportValidationError("卷面为空，试卷中至少需要包含一道题目。")
-    if len(questions_input) > 200:
-        raise PaperExportValidationError("单份试卷不能超过 200 道题。")
-
-    normalized_items = []
-    seen_question_ids = set()
-    for item in questions_input:
-        if not isinstance(item, dict):
-            raise PaperExportValidationError("试卷题目数据格式不正确。")
-        raw_question_id = item.get("id")
-        if isinstance(raw_question_id, bool):
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if isinstance(raw_question_id, int):
-            question_id = raw_question_id
-        elif isinstance(raw_question_id, str) and raw_question_id.strip().isdigit():
-            question_id = int(raw_question_id.strip())
-        else:
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if question_id <= 0:
-            raise PaperExportValidationError("试卷中包含无效的题目 ID。")
-        if question_id in seen_question_ids:
-            raise PaperExportValidationError("同一道题不能在一份试卷中重复出现。")
-        seen_question_ids.add(question_id)
-        normalized_items.append((item, question_id))
-
-    questions_db = db.query(Question).filter(
-        Question.id.in_(seen_question_ids)
-    ).all()
-    question_map = {question.id: question.to_dict(get_active_version_code()) for question in questions_db}
-    refs_by_id = reference_payloads(db, questions_db)
-    if seen_question_ids - set(question_map):
-        raise PaperExportValidationError("试卷中包含已删除或不存在的题目。")
-
-    questions_data = []
-    for item, question_id in normalized_items:
-        question_data = dict(question_map[question_id])
-        question_data["question_references"] = refs_by_id.get(question_id, [])
-        question_data = export_reference_text(question_data)
-        if item.get("figure_align"):
-            question_data["figure_align"] = item.get("figure_align")
-        if isinstance(item.get("figure_align_custom"), bool):
-            question_data["figure_align_custom"] = item.get("figure_align_custom")
-        if (
-            isinstance(item.get("figure_size"), str)
-            and item.get("figure_size") in FIGURE_SIZE_VALUES
-        ):
-            question_data["figure_size"] = item.get("figure_size")
-        try:
-            score = int(item.get("score", 5))
-        except (TypeError, ValueError) as exc:
-            raise PaperExportValidationError("试卷中包含无效的题目分值。") from exc
-        export_item = {"question": question_data, "score": score}
-        if item.get("solution_space") is not None:
-            export_item["solution_space"] = item.get("solution_space")
-        questions_data.append(export_item)
-    return questions_data
+    return prepare_paper_export_questions(questions_input, db, get_active_version_code)
 
 
 @app.get("/api/paper/export/preflight/{report_id}")

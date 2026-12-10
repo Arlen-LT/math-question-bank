@@ -343,3 +343,29 @@ def test_metadata_load_does_not_run_full_database_heal_before_ready():
     assert "heal_database_curriculum_names()" not in main_source[
         metadata_start:metadata_end
     ]
+
+
+def test_application_routes_are_implemented_in_domain_modules():
+    from fastapi.routing import APIRoute, iter_route_contexts
+    from main import app
+
+    expected = {
+        ("/api/paper/questions", "GET"): "mathbank.paper_api",
+        ("/api/paper/save", "POST"): "mathbank.paper_api",
+        ("/api/papers", "GET"): "mathbank.paper_api",
+        ("/api/papers/{paper_id}", "GET"): "mathbank.paper_api",
+        ("/api/papers/{paper_id}", "DELETE"): "mathbank.paper_api",
+        ("/api/questions/{question_id}/delete-impact", "GET"): "mathbank.question_delete_api",
+        ("/api/questions/{question_id}", "DELETE"): "mathbank.question_delete_api",
+        ("/api/settings", "GET"): "mathbank.settings_api",
+        ("/api/settings/save", "POST"): "mathbank.settings_api",
+    }
+    endpoints = [
+        ((route.path, method), route.endpoint.__module__)
+        for context in iter_route_contexts(app.routes)
+        if isinstance(route := context.route, APIRoute)
+        for method in route.methods
+        if (route.path, method) in expected
+    ]
+    assert len(endpoints) == len(expected)
+    assert dict(endpoints) == expected

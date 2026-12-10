@@ -8,7 +8,6 @@ import pytest
 
 from mathbank.fillin import normalize_fillin_cjk_boundaries
 from mathbank.paper_helper import build_latex_document, clean_content_for_latex
-from mathbank.tex_runtime import stage_exam_templates
 from test_math_preview_regressions import run_preview_script
 
 
@@ -85,16 +84,10 @@ def test_native_export_keeps_cjk_suffixes_and_draws_blanks(tmp_path, include_ans
         "answer_markdown": r"解析\fillin所表示的数。"}, "score": 5}]
     tex = build_latex_document("填空边界原生验证", "", "quiz", items, include_answers=include_answers,
                                show_secret=False, show_notice=False)
-    stage_exam_templates(tmp_path)
-    (tmp_path / "paper.tex").write_text(tex, encoding="utf-8")
-    for _ in range(2):
-        result = subprocess.run([shutil.which("xelatex"), "-no-shell-escape", "-halt-on-error",
-            "-interaction=nonstopmode", "paper.tex"], cwd=tmp_path, capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=90)
-        log = result.stdout + result.stderr + (tmp_path / "paper.log").read_text(encoding="utf-8", errors="replace")
-        assert result.returncode == 0, log[-7000:]
-        assert "Undefined control sequence" not in log and "Missing character" not in log
-    with pymupdf.open(tmp_path / "paper.pdf") as document:
+    from mathbank.paper_helper import compile_tex_to_pdf
+    pdf, diagnostic = compile_tex_to_pdf(tex, [])
+    assert pdf, diagnostic
+    with pymupdf.open(stream=pdf, filetype="pdf") as document:
         text = "".join(page.get_text() for page in document)
         assert all(suffix in text for suffix in ("后继续", "的值", "时记录")), text
         assert "width=2cm" not in text

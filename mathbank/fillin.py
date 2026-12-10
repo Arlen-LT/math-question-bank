@@ -68,7 +68,6 @@ def normalize_fillin_cjk_boundaries(value: str) -> str:
     pieces.append(value[copied:])
     return "".join(pieces)
 
-
 def normalize_fillin_math_wrappers(value: str) -> str:
     r"""Unwrap only a complete math span consisting of fill-in macros.
 

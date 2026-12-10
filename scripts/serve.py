@@ -1,14 +1,16 @@
-"""Foreground single-worker server for Docker and unattended deployments."""
-from dotenv import load_dotenv
+"""Foreground single-worker server using the configured host and port."""
 
-from mathbank.paths import ENV_FILE
 from mathbank.server_config import configured_host, server_port
 
 
 def main():
-    load_dotenv(ENV_FILE)
     import uvicorn
-    uvicorn.run("main:app", host=configured_host(), port=server_port(), workers=1)
+
+    try:
+        host, port = configured_host(), server_port()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    uvicorn.run("main:app", host=host, port=port, workers=1)
 
 
 if __name__ == "__main__":

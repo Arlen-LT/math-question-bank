@@ -1980,32 +1980,112 @@
         window.applyClassifyKnowledgePointsOnly = applyClassifyKnowledgePointsOnly;
 
         // Delete Question
-        function deleteQuestion(id) {
-            if (blockEditorSessionChangeWhileSaving()) {
-                return;
-            }
-            if (confirm('确认要在本地库中彻底删除此题目吗？不可恢复！')) {
-                fetch(`/api/questions/${id}`, {
-                    method: 'DELETE'
-                })
-                .then(r => r.json())
-                .then(data => {
-                    if (data.status === 'success') {
-                        showToast('题目已成功删除！');
-                        if (EditorState.questionId === id) {
-                            startNewQuestion();
-                        } else {
-                            loadQuestions();
-                            loadCategories();
-                        }
-                        refreshRelatedDropdown(undefined, {refreshAfterDelete: true});
-                    } else {
-                        showToast(data.message, 'error');
-                    }
-                })
-                .catch(err => {
-                    showToast('删除题目出错: ' + err, 'error');
+        function confirmQuestionDeletion(impact, trigger, changed) {
+            return new Promise(resolve => {
+                const modal = document.createElement('div');
+                modal.id = 'questionDeleteModal';
+                modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4';
+                modal.setAttribute('aria-labelledby', 'questionDeleteTitle');
+                modal.setAttribute('aria-describedby', 'questionDeleteDescription');
+                modal.innerHTML = `
+                    <div class="glass-modal flex max-h-full w-full max-w-lg flex-col rounded-2xl text-slate-800 dark:text-slate-100">
+                        <h2 id="questionDeleteTitle" class="px-5 pt-4 text-base font-semibold">删除题目</h2>
+                        <div role="region" aria-label="删题影响" tabindex="0" class="min-h-0 space-y-3 overflow-y-auto px-5 py-3 text-sm">
+                            <p id="questionDeleteDescription">确认后，这道题将从题库移除。</p>
+                            <p data-impact-changed class="hidden font-medium text-amber-800 dark:text-amber-300">删题影响已变化，请核对更新后的内容。</p>
+                            <p data-impact-summary></p>
+                            <ul data-impact-papers class="space-y-2"></ul>
+                        </div>
+                        <div class="flex shrink-0 justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-700">
+                            <button type="button" data-modal-close class="glass-btn min-h-[44px] px-4 py-2 text-sm">取消</button>
+                            <button type="button" data-confirm-delete class="glass-btn-danger min-h-[44px] px-4 py-2 text-sm">确认删除</button>
+                        </div>
+                    </div>`;
+                if (impact.seq_num != null) {
+                    modal.querySelector('h2').textContent = `删除题库第 ${impact.seq_num} 题`;
+                }
+                modal.querySelector('[data-impact-changed]').classList.toggle('hidden', !changed);
+                modal.querySelector('[data-impact-summary]').textContent =
+                    `影响 ${impact.papers.length} 份已保存试卷，${impact.referencing_question_count} 道题引用此题（共 ${impact.reference_count} 处）。`;
+                const list = modal.querySelector('[data-impact-papers]');
+                impact.papers.forEach(paper => {
+                    const item = document.createElement('li');
+                    item.className = 'break-words rounded-lg bg-slate-100 px-3 py-2 dark:bg-slate-800';
+                    const title = document.createElement('strong');
+                    title.textContent = paper.title || '未命名试卷';
+                    const details = document.createElement('div');
+                    const questions = paper.questions.map(({number, position, score}) =>
+                        `${number == null ? `卷内条目 ${position}` : `第 ${number} 题`}（${score} 分）`
+                    );
+                    const total = paper.total_before == null ? `${paper.total_after}` : `${paper.total_before} → ${paper.total_after}`;
+                    details.textContent = `移除${questions.join('、')}，总分 ${total} 分。`;
+                    item.append(title, details);
+                    list.append(item);
                 });
+                const finish = confirmed => {
+                    window.MathBankModal.close(modal);
+                    modal.remove();
+                    resolve(confirmed);
+                };
+                modal.querySelector('[data-modal-close]').onclick = () => finish(false);
+                modal.querySelector('[data-confirm-delete]').onclick = () => finish(true);
+                document.body.append(modal);
+                window.MathBankModal.open(modal, {onEscape: () => finish(false), returnFocus: () => trigger});
+            });
+        }
+
+        async function loadQuestionDeleteImpact(endpoint) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), MathBankTimeouts.QUERY_MS);
+            try {
+                const response = await fetch(`${endpoint}/delete-impact`, {signal: controller.signal});
+                const impact = await response.json();
+                if (!response.ok) throw new Error(impact.detail || '删题影响查询失败');
+                return impact;
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+
+        let questionDeletionPending = false;
+        async function deleteQuestion(id) {
+            if (questionDeletionPending || blockEditorSessionChangeWhileSaving()) return;
+            questionDeletionPending = true;
+            const endpoint = `/api/questions/${id}`;
+            const trigger = document.activeElement;
+            let changed = false;
+            try {
+                while (true) {
+                    const impact = await loadQuestionDeleteImpact(endpoint);
+                    if (!await confirmQuestionDeletion(impact, trigger, changed)) return;
+                    if (blockEditorSessionChangeWhileSaving()) return;
+
+                    const response = await fetch(endpoint, {
+                        method: 'DELETE',
+                        headers: {'X-Question-Delete-Revision': impact.revision},
+                    });
+                    if (response.status === 409) {
+                        changed = true;
+                        continue;
+                    }
+                    const data = await response.json();
+                    if (!response.ok || data.status !== 'success') {
+                        throw new Error(data.detail || data.message || '删除请求失败');
+                    }
+                    showToast('题目已成功删除！');
+                    if (EditorState.questionId === id) {
+                        startNewQuestion();
+                    } else {
+                        loadQuestions();
+                        loadCategories();
+                    }
+                    refreshRelatedDropdown(undefined, {refreshAfterDelete: true});
+                    return;
+                }
+            } catch (error) {
+                showToast(`删题操作失败：${error.message}`, 'error');
+            } finally {
+                questionDeletionPending = false;
             }
         }
 
@@ -3422,8 +3502,8 @@
         }
 
         function blockImportResetWhileSaving() {
-            if (window.MathBankWordQueue?.isRunning()) {
-                showToast('Word 队列正在处理，请先暂停并等待当前试卷完成。', 'info');
+            if (window.MathBankDocumentQueue?.active()) {
+                showToast('批量队列正在处理，请在当前卷完成后暂停。', 'info');
                 return true;
             }
             if (parsedQuestionSaveInFlight.size === 0 && !parsedBatchSaveInFlight) return false;
@@ -3515,12 +3595,44 @@
             refreshDocumentResultRetention();
         }
 
+        function syncImportStep() {
+            const steps = document.querySelectorAll('.import-workspace-steps li');
+            const results = document.getElementById('parsedQuestionsWrapper');
+            const loading = document.getElementById('importLoadingState');
+            const source = document.getElementById('importLatexContent');
+            const queue = document.getElementById('documentQueuePanel');
+            const queueStep = queue?.dataset.importStep;
+            let current = 0;
+            if (queueStep === 'parsing') current = 2;
+            else if (results && !results.classList.contains('hidden')) current = 3;
+            else if (loading && !loading.classList.contains('hidden')) current = 2;
+            else if (window.currentPdfFile || window.currentDocxFile || (!source?.disabled && source?.value.trim())) current = 1;
+            else if (queue?.open && queueStep === 'configure') current = 1;
+            else if (queue?.open && queueStep === 'review') current = 3;
+            steps.forEach((step, index) => {
+                if (index === current) step.setAttribute('aria-current', 'step');
+                else step.removeAttribute('aria-current');
+            });
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
             const workspace = document.getElementById('importWorkspaceSection');
             if (workspace && typeof MutationObserver !== 'undefined') {
                 new MutationObserver(refreshDocumentResultRetention)
                     .observe(workspace, { attributes: true, attributeFilter: ['class', 'hidden'] });
+                // Both the import and document-session scripts change these views.
+                const observer = new MutationObserver(syncImportStep);
+                for (const id of ['parsedQuestionsWrapper', 'importLoadingState']) {
+                    const view = document.getElementById(id);
+                    if (view) observer.observe(view, { attributes: true, attributeFilter: ['class'] });
+                }
+                const queue = document.getElementById('documentQueuePanel');
+                if (queue) observer.observe(queue, { attributes: true, attributeFilter: ['open', 'data-import-step'] });
             }
+            workspace?.addEventListener('input', event => {
+                if (event.target.id === 'importLatexContent') syncImportStep();
+            });
+            syncImportStep();
             const details = document.getElementById('importSourceDetails');
             if (details) details.addEventListener('toggle', () => {
                 const images = document.getElementById('texImagesSection');
@@ -4291,11 +4403,7 @@
                 return;
             }
             texDrop.addEventListener('click', () => texInput.click());
-            texInput.multiple = true;
-            texInput.addEventListener('change', (e) => {
-                if (e.target.files.length > 1) window.MathBankWordQueue?.add(e.target.files);
-                else handleTexFileSelect(e.target.files[0]);
-            });
+            texInput.addEventListener('change', (e) => handleTexFileSelect(e.target.files[0]));
 
             ['dragenter', 'dragover'].forEach(eventName => {
                 texDrop.addEventListener(eventName, (e) => {
@@ -4312,10 +4420,6 @@
             });
 
             texDrop.addEventListener('drop', (e) => {
-                if (e.dataTransfer.files.length > 1) {
-                    window.MathBankWordQueue?.add(e.dataTransfer.files);
-                    return;
-                }
                 const file = e.dataTransfer.files[0];
                 const lowerFileName = file ? file.name.toLowerCase() : '';
                 if (file && (lowerFileName.endsWith('.tex') || lowerFileName.endsWith('.md') || lowerFileName.endsWith('.pdf') || lowerFileName.endsWith('.docx'))) {
@@ -4388,6 +4492,7 @@
                 } else if (!titleInput.value.trim()) {
                     titleInput.value = file.name.replace(/\.[^/.]+$/, '');
                 }
+                syncImportStep();
                 return autoTitle;
             }
 
@@ -4528,6 +4633,7 @@
                         texFileName.textContent = `${sourceLabel} 文件读取失败，请重新选择`;
                         texFileName.className = 'text-xs text-red-500 font-bold';
                         showToast(`${sourceLabel} 文件读取失败：${error.message}`, 'error');
+                        syncImportStep();
                     })
                     .finally(() => {
                         if (window.currentTexReadToken !== readToken) return;
@@ -4538,6 +4644,7 @@
                         }
                     });
                 }
+                syncImportStep();
             }
 
             // 旧版独立配图区在部分页面布局中不存在；仅在整套控件齐全时绑定，
@@ -4595,6 +4702,7 @@
                 window.currentTexDiagnostics = null;
                 setImportTextSourceFormat(sourceFormatSelector.value);
                 updateImportSourceView(window.currentImportSourceFormat);
+                syncImportStep();
             });
 
             // Manual edits must keep a delayed source precheck from overwriting them.
@@ -4653,7 +4761,6 @@
         }
 
         function runAIPaperParse() {
-            if (window.MathBankWordQueue?.isRunning()) return;
             const titleInput = document.getElementById('importPaperTitle');
             const title = titleInput.value.trim();
             const latex = document.getElementById('importLatexContent').value.trim();
@@ -5101,6 +5208,7 @@
         }
 
         function beginDocumentImportTask(options = {}) {
+            if (!options.skipQueueSnapshot) window.MathBankDocumentQueue?.remember();
             const previousTaskId = activeDocumentPoll?.taskId;
             const previousCreation = activeDocumentCreation;
             if (options.skipCancellation !== true && (previousTaskId || previousCreation)) {
@@ -5350,6 +5458,7 @@
                         renderParsedQuestionsList(parsedQuestionsData, {diagnostics: task.diagnostics,
                             partial: task.partial === true, saveDraft: !workingCopyRestore});
                         renderSourceIntegrityReport(task.diagnostics);
+                        window.MathBankDocumentQueue?.remember();
                         
                         document.getElementById('importLoadingState').classList.add('hidden');
                         document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
@@ -5569,6 +5678,7 @@
             if (pdfRangeContainer) pdfRangeContainer.classList.add('hidden');
             const texImagesSection = document.getElementById('texImagesSection');
             if (texImagesSection) texImagesSection.classList.remove('hidden');
+            syncImportStep();
         }
 
         function resetImportState(showToastMessage = true) {
@@ -7549,7 +7659,7 @@
             return results;
         }
 
-        function saveAllParsedQuestions(options = {}) {
+        function saveAllParsedQuestions() {
             if (window.MathBankDocumentImportSession?.pdfReviewInProgress?.()) {
                 showToast('题卡正在核验，可先校对，核验结束后入库。', 'info');
                 return Promise.resolve(false);
@@ -7635,7 +7745,7 @@
                         duplicateResultHasSignal(outcome.results.get(index))
                     );
                     if (suspectIndices.length > 0) {
-                        const action = options.unattended ? 'skip' : await openParsedDuplicateReviewModal(
+                        const action = await openParsedDuplicateReviewModal(
                             parsedDuplicateReviewEntries(suspectIndices, outcome.results),
                             'batch'
                         );
@@ -8853,52 +8963,62 @@
         window.associateRelatedQuestion = associateRelatedQuestion;
         window.clearRelatedQuestion = clearRelatedQuestion;
 
-        // Queue orchestration reuses the ordinary card validation, asset
-        // promotion and duplicate snapshot contract. No alternate write path.
-        window.MathBankWordQueueImport = {
-            ready(allowUnsaved = false) {
-                return !activeDocumentCreation && !activeDocumentPoll
-                    && !parsedBatchSaveInFlight && !parsedQuestionSaveInFlight.size
-                    && (allowUnsaved || !parsedQuestionsData.some(q => !q.saved));
+        // Queue review follows the same editor and import receipt path as a single document.
+        window.MathBankDocumentQueueImport = {
+            ready(allowUnsaved) {
+                return !activeDocumentCreation && !activeDocumentPoll && !parsedBatchSaveInFlight
+                    && !parsedQuestionSaveInFlight.size
+                    && !(window.activePdfCropSession && !window.activePdfCropSession.closed)
+                    && (allowUnsaved || !parsedQuestionsData.some(question => !question.saved));
+            },
+            options(kind) {
+                if (kind === 'docx') {
+                    return {docx_verify_suspicions: String(selectedDocxSourceVerification())};
+                }
+                const engine = document.getElementById('pdfOcrEngine')?.value || 'existing';
+                const provider = document.getElementById('pdfParseProvider')?.value || '';
+                const model = document.getElementById('pdfParseModel')?.value.trim() || '';
+                return {
+                    pdf_strategy: selectedPdfStrategy(),
+                    page_range: '',
+                    pdf_verify_suspicions: String(document.getElementById('pdfVerifySuspicions')?.checked !== false),
+                    pdf_ocr_engine: engine,
+                    pdf_mineru_figures: engine === 'mineru' ? '' : document.getElementById('pdfMineruFigures')?.value || 'system',
+                    whole_page_ocr_dpi: document.getElementById('pdfWholePageOcrDpi')?.value || '150',
+                    pdf_parse_model: provider && model ? `${provider}/${model}` : '',
+                };
             },
             snapshot() {
                 parsedQuestionsData.forEach((question, index) => updateParsedSavedState(index));
-                return window.MathBankDocumentImportSession.snapshot();
+                return window.MathBankDocumentImportSession.snapshotQueueReview();
             },
             show(job) {
-                window.MathBankDocumentImportSession?.prepareNewImport?.();
-                beginDocumentImportTask();
+                const session = window.MathBankDocumentImportSession;
+                const task = job.task;
+                session.prepareNewImport();
+                beginDocumentImportTask({skipCancellation: true, skipQueueSnapshot: true});
                 invalidateImportTextRead();
                 window.currentPdfFile = null;
                 window.currentDocxFile = null;
+                window.currentPdfTaskId = job.taskId;
+                window.currentDocumentClientRequestId = job.id;
+                window.pdfPageImages = task.page_images || [];
+                window.pdfPageNumbers = task.page_numbers || [];
                 document.getElementById('importLatexContent').value = '';
                 document.getElementById('texFileName').textContent = job.name;
-                updateImportSourceView('docx');
                 document.getElementById('importPaperTitle').value = job.title;
-                replaceParsedQuestions(JSON.parse(JSON.stringify(job.questions || job.task.data || [])));
-                window.currentPdfTaskId = job.taskId;
-                window.MathBankDocumentImportSession?.begin({documentType: 'docx', taskId: job.taskId,
-                    clientRequestId: job.id, paperTitle: job.title, phase: 'completed',
-                    projectId: job.task.project_id, projectRevision: job.task.project_revision});
-                window.MathBankDocumentImportSession.showQuestions(parsedQuestionsData);
-                renderSourceIntegrityReport(job.task.diagnostics);
-                window.MathBankDocumentImportSession?.completed(job.task, parsedQuestionsData);
+                updateImportSourceView(job.kind);
+                const questions = JSON.parse(JSON.stringify(job.questions));
+                session.begin({documentType: job.kind, taskId: job.taskId, clientRequestId: job.id,
+                    phase: task.status, paperTitle: job.title, partial: task.partial === true,
+                    diagnostics: task.diagnostics, canResume: task.can_resume, resumeAction: task.resume_action,
+                    sourceAvailable: task.source_available, projectId: task.project_id, projectRevision: task.project_revision});
+                session.showQuestions(questions);
+                renderSourceIntegrityReport(task.diagnostics);
+                session.completed(task, parsedQuestionsData);
                 startDocumentResultRetention(job.taskId);
                 document.getElementById('importPlaceholder').classList.add('hidden');
                 document.getElementById('importLoadingState').classList.add('hidden');
                 document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
             },
-            async save(job, checkpoint) {
-                this.show(job);
-                const generation = parsedQuestionsGeneration;
-                if (job.generateAnswers) await processAsyncAnswerGeneration(parsedQuestionsData, generation);
-                if (generation !== parsedQuestionsGeneration) throw new Error('当前导入会话已变化，队列停止入库。');
-                document.querySelectorAll('.card-select-checkbox').forEach(cb => { if (!cb.disabled) cb.checked = true; });
-                updateSelectedCount();
-                await checkpoint(this.snapshot());
-                await saveAllParsedQuestions({unattended: true});
-                if (generation !== parsedQuestionsGeneration) throw new Error('当前导入会话已变化，请核对入库结果。');
-                window.MathBankDocumentImportSession?.flush();
-                return this.snapshot();
-            }
         };

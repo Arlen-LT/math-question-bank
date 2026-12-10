@@ -51,13 +51,16 @@ def build_responses_url(api_base: Optional[str]) -> Optional[str]:
     return base if base.lower().endswith("/responses") else base + "/responses"
 
 
+RELAY_API_PROTOCOLS = frozenset({"auto", "chat_completions", "responses"})
+
+
 def resolve_api_protocol(provider_code: str, api_base: Optional[str], environ=None) -> str:
     """Freeze a relay's selected wire protocol without guessing from model IDs."""
     if provider_code not in {"zhongzhan_gpt", "zhongzhan_claude"}:
         return "chat_completions"
     environment = os.environ if environ is None else environ
     setting = str(environment.get(provider_code.upper() + "_API_PROTOCOL") or "auto").strip().lower()
-    if setting not in {"auto", "chat_completions", "responses"}:
+    if setting not in RELAY_API_PROTOCOLS:
         raise ValueError("中转站 API 协议须为 auto、chat_completions 或 responses。")
     if setting == "auto":
         return "responses" if str(api_base or "").strip().rstrip("/").lower().endswith("/responses") else "chat_completions"
@@ -353,8 +356,7 @@ class TextProviderConfig:
 
     @property
     def chat_completions_url(self) -> Optional[str]:
-        """Compatibility name for the selected provider's actual endpoint."""
-
+        """Compatibility name for the selected wire endpoint."""
         return (build_responses_url(self.api_base) if self.api_protocol == "responses"
                 else build_chat_completions_url(self.api_base))
 
@@ -586,8 +588,10 @@ def resolve_ocr_provider(
                 default="gpt-4o",
             )
         )
-        api_base = _first_configured(environment, "ZHONGZHAN_GPT_BASE_URL", "ZHONGZHAN_BASE_URL",
-                                     default="https://api.openai.com/v1")
+        api_base = _first_configured(
+            environment, "ZHONGZHAN_GPT_BASE_URL", "ZHONGZHAN_BASE_URL",
+            default="https://api.openai.com/v1",
+        )
         return MultimodalProviderConfig(
             provider_code="zhongzhan_gpt",
             provider_label="中转站 A",
@@ -682,7 +686,7 @@ def resolve_draw_provider(
     key_env = spec.api_key_env
     api_key = environment.get(key_env)
     api_base = (
-        environment.get(spec.api_base_env, spec.default_api_base)
+        environment.get(spec.api_base_env) or spec.default_api_base
         if spec.api_base_env
         else spec.default_api_base
     )

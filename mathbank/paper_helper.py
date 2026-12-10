@@ -9,8 +9,8 @@ from .content_sources import (
     content_sources_notice,
 )
 from .export_preflight import assert_tex_image_files
-from .fillin import normalize_fillin_math_wrappers, normalize_fillin_cjk_boundaries
-from .paper_layout import item_solution_space_cm
+from .fillin import normalize_fillin_cjk_boundaries, normalize_fillin_math_wrappers
+from .paper_layout import PAPER_TYPOGRAPHY_BP, SOLUTION_LINE_BP, item_solution_space_cm, solution_space_line_count
 from .content_locks import _reference_literal_ranges
 from .question_assets import image_reference_spans, markdown_literal_ranges
 from .math_markdown import _replace_delimited_math, _replace_latex_environments
@@ -28,7 +28,9 @@ from io import BytesIO
 from sqlalchemy.orm import Session
 from mathbank.database import Question, Paper, PaperQuestion, QuestionCurriculum
 from mathbank.paths import TEMPLATES_DIR
-from mathbank.question_types import PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order
+from mathbank.question_types import (
+    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+)
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
 from mathbank.processing_timeouts import LATEX_EXPORT_TIMEOUT_SECONDS
@@ -643,7 +645,8 @@ def clean_content_for_latex(
     # general underscore normalization over historical question source here.
     from .fillin_placeholders import normalize_fillin_placeholder_clusters
     text = normalize_fillin_cjk_boundaries(
-        normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text)))
+        normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    )
     visual_tokens = set(tikz_blocks)
     text = normalize_school_math_symbols(text, target="latex")
     text = _normalize_display_array_tags(text)
@@ -886,6 +889,12 @@ def _escape_paper_type_label(value: str) -> str:
     return "".join(replacements.get(char, char) for char in value)
 
 
+def _paper_font_size(role: str) -> str:
+    size, leading = PAPER_TYPOGRAPHY_BP[role]
+    return rf"\fontsize{{{size:g}bp}}{{{leading:g}bp}}\selectfont"
+
+
+
 def build_latex_document(
     title: str,
     subtitle: str,
@@ -912,18 +921,13 @@ def build_latex_document(
     lines.append(r"\tracinglostchars=3")
     # Fandol ships with TeX Live and avoids platform-specific ctex font names
     # such as STHeiti, which XeLaTeX may fail to resolve on macOS.
-    # Installed CJK fonts alone do not provide math fallback for XITS. Let
-    # xeCJK assign CJK letters/punctuation to the CJK math family, including
-    # script/fraction styles, without rewriting authored source or ASCII math.
-    # Pass this before ctex loads xeCJK and registers its begin-document hook.
+    # xeCJK puts Chinese characters and punctuation in a CJK math family.
     lines.append(r"\PassOptionsToPackage{CJKmath=true}{xeCJK}")
     lines.append(r"\documentclass[fontset=fandol]{exam-zh}")
     # Stable high-school mathematics baseline. Keep packages that alter core
     # math semantics (for example physics/unicode-math) out of this default.
     lines.append(r"\usepackage{amsmath,mathtools,cancel,cases,mhchem,siunitx,extarrows}")
-    # XITS has mathematical parentheses, but no CJK fullwidth glyphs. Alias
-    # their math/delimiter codes only; prose and \text keep their CJK font.
-    # Run after unicode-math has initialized its operator family.
+    # Alias fullwidth delimiters after the math font has been initialized.
     lines.append(r'\AtBeginDocument{\Umathcode"FF08=4 0 "0028\relax\Umathcode"FF09=5 0 "0029\relax'
                  r'\Udelcode"FF08=0 "0028\relax\Udelcode"FF09=0 "0029\relax}')
     fraction_sources = []
@@ -976,8 +980,7 @@ def build_latex_document(
             r"shapes.callouts,decorations.pathreplacing,decorations.markings}"
         )
     lines.append(r"\usepackage{lastpage}")
-    # Keep the first large detached figure away from the physical page edge
-    # without adding another TeX package to the portable runtime contract.
+    # Place measured short bodies and exact-height answer rows on the live page.
     lines.append(
         r"\newcommand{\mathbankneedspace}[1]{\par\begingroup\dimen0=#1\relax"
         r"\ifinner\else\ifdim\pagegoal<\maxdimen\ifdim\dimexpr\pagegoal-\pagetotal\relax<\dimen0"
@@ -999,6 +1002,17 @@ def build_latex_document(
         r"\ifdim\dimen0>\textheight\unvbox\mathbankquestionbox"
         r"\else\mathbankneedspace{\dimen0}\nointerlineskip\box\mathbankquestionbox\fi\endgroup}"
     )
+    # Inside the measured body, join an ordinary stem line to the first
+    # detached figure only when the pair can fit even on an empty page.
+    lines.append(r"\newbox\mathbankstemline")
+    lines.append(
+        r"\newcommand{\mathbankkeepfirstfigure}[1]{\par\begingroup"
+        r"\setbox\mathbankstemline=\lastbox"
+        r"\ifvoid\mathbankstemline\penalty0\else"
+        r"\dimen0=\dimexpr\ht\mathbankstemline+\dp\mathbankstemline+#1+2pt+\topskip\relax"
+        r"\nointerlineskip\box\mathbankstemline"
+        r"\ifdim\dimen0>\textheight\penalty0\else\nobreak\fi\fi\endgroup}"
+    )
     # Small, non-discardable empty boxes preserve the requested physical space
     # across page breaks. A single vspace or tall minipage cannot do that.
     lines.append(
@@ -1007,6 +1021,14 @@ def build_latex_document(
         r"\ifdim\dimen0<\dimen2\dimen2=\dimen0\fi"
         r"\nointerlineskip\vbox to\dimen2{\vfil}\penalty0"
         r"\advance\dimen0 by-\dimen2\repeat\endgroup}"
+    )
+    lines.append(
+        r"\newcount\mathbanklinesremaining"
+        r"\newcommand{\mathbanksolutionlines}[1]{\par\begingroup\mathbanklinesremaining=#1\relax"
+        r"\loop\ifnum\mathbanklinesremaining>0"
+        rf"\mathbankneedspace{{{SOLUTION_LINE_BP:.4f}bp}}"
+        rf"\nointerlineskip\vbox to{SOLUTION_LINE_BP:.4f}bp{{\vfil}}\penalty0"
+        r"\advance\mathbanklinesremaining by-1\repeat\endgroup}"
     )
     lines.append(r"\usepackage{caption}")
     lines.append(r"\usepackage{wrapfig}")
@@ -1019,6 +1041,10 @@ def build_latex_document(
     lines.append(r"\usepackage[export]{adjustbox}")
     lines.append(r"\examsetup{")
     lines.append(r"  page/size=a4paper,")
+    lines.append(rf"  title/title-format={{\rmfamily\bfseries{_paper_font_size('title')}}},")
+    lines.append(rf"  title/subject-format={{\rmfamily\mdseries{_paper_font_size('subject')}}},")
+    lines.append(r"  title/top-sep=0pt,")
+    lines.append(r"  title/bottom-sep=-6bp,")
     lines.append(r"  paren/show-paren=true,")
     if include_answers:
         lines.append(r"  paren/show-answer=true,")
@@ -1029,8 +1055,10 @@ def build_latex_document(
         lines.append(r"  fillin/show-answer=false,")
     lines.append(r"  font      = times,")
     lines.append(r"  math-font = xits,")
+    lines.append(r"  fillin/width=1.5cm,")
     lines.append(r"  fillin/no-answer-type=none")
     lines.append(r"}")
+    lines.append(rf"\ctexset{{section/format={{\rmfamily\bfseries{_paper_font_size('section')}}}}}")
     # Keep the native Unicode math accent and also allow the editor's bare
     # shortcut (or an accent inside \text) to enter math mode safely.
     lines.append(r"\let\mathbankoverparen\overparen")
@@ -1045,10 +1073,11 @@ def build_latex_document(
     lines.append(r"\everymath{\displaystyle}")
     lines.append("")
     lines.append(f"\\title{{{paper_title}}}")
-    lines.append(r"\subject{数学}")
+    lines.append(r"\subject[2.3em]{数学}")
     lines.append("")
     lines.append(r"\begin{document}")
     lines.append(r"\raggedbottom")
+    lines.append(_paper_font_size("body"))
     lines.append("")
     
     is_exam_style = (paper_type == "exam" or paper_type == "exam_19")
@@ -1063,7 +1092,7 @@ def build_latex_document(
     
     if sub_title:
         tex_sub_title = re.sub(r' {2,}', lambda m: r'\ ' * len(m.group(0)), sub_title)
-        lines.append(rf"\begin{{center}}\large\bfseries {tex_sub_title}\end{{center}}")
+        lines.append(rf"{{\centering\rmfamily\mdseries{_paper_font_size('subtitle')} {tex_sub_title}\par}}")
         
     if is_exam_style:
         lines.append(r"\begin{center}")
@@ -1105,24 +1134,11 @@ def build_latex_document(
         sec_score = sum(it.get("score", 5) for it in items)
         unit_score = items[0].get("score", 5) if count > 0 else 5
         
-        # For exam_19, set fixed starting question number according to Gaokao layout:
-        # 单选: 1
-        # 多选: 9
-        # 填空: 12
-        # 解答: 15
-        if paper_type == "exam_19":
-            question_number = {
-                "single_choice": 1, "multi_choice": 9,
-                "fill_in_blank": 12, "detailed_answer": 15,
-            }.get(q_type, question_number)
-            if q_type == "single_choice":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {1} \ExplSyntaxOff")
-            elif q_type == "multi_choice":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {9} \ExplSyntaxOff")
-            elif q_type == "fill_in_blank":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {12} \ExplSyntaxOff")
-            elif q_type == "detailed_answer":
-                lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {15} \ExplSyntaxOff")
+        if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
+            question_number = EXAM_19_STARTS[q_type]
+            lines.append(
+                rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
+            )
 
         if paper_type == "quiz":
             if q_type == "single_choice":
@@ -1253,12 +1269,7 @@ def build_latex_document(
                 )
 
             if fig_elements:
-                figure_separator = (
-                    "\n\\par\\vspace{2pt}\n"
-                    if len(fig_elements) > 1 and figure_size in {"medium", "large"}
-                    else "\n\\vspace{2pt}\n"
-                )
-                fig_body = figure_separator.join(fig_elements)
+                fig_body = "\n\\vspace{2pt}\n".join(fig_elements)
 
             question_id = q.get("id")
             if question_id is not None:
@@ -1292,7 +1303,8 @@ def build_latex_document(
                     stem_text = cleaned_content
 
                 space_val = item_solution_space_cm(item, q)
-                is_sol_spaced = (written_type and not include_answers and space_val > 0)
+                is_sol_spaced = (written_type and not include_answers and space_val > 0
+                                 and solution_space_line_count(item) is None)
                 figure_solution_box_height = figure_height_reserve_cm
                 figure_in_solution_box = bool(
                     is_sol_spaced
@@ -1316,13 +1328,17 @@ def build_latex_document(
                     )
                     if split_large_figures:
                         lines.append("% MathBank-Field: figure")
-                        lines.append(
-                            rf"\mathbankneedspace{{{figure_height_reserve_cm + 0.5:.1f}cm}}"
-                        )
-                        for figure_element in fig_elements:
-                            lines.append(rf"\begin{{{lower_environment}}}")
-                            lines.append(f"  {figure_element}")
-                            lines.append(rf"\end{{{lower_environment}}}")
+                        alignment = {"bottom_left": "l", "center": "c", "bottom_right": "r"}[fig_align]
+                        for index, figure_element in enumerate(fig_elements):
+                            # Keep the last stem line with the first image.
+                            # Subsequent image rows break at their actual height
+                            # after the measured body returns to the page builder.
+                            page_break = (
+                                rf"\mathbankkeepfirstfigure{{{figure_height_reserve_cm:.1f}cm}}"
+                                if index == 0 and measure_question_body else r"\par\penalty0"
+                            )
+                            lines.append(rf"{page_break}\vskip2pt\nointerlineskip")
+                            lines.append(rf"\noindent\makebox[\linewidth][{alignment}]{{{figure_element}}}\par")
                     else:
                         lines.append("% MathBank-Field: figure")
                         lines.append(rf"\begin{{{lower_environment}}}")
@@ -1366,7 +1382,10 @@ def build_latex_document(
             # Inject solution space for detailed_answer questions on papers
             if written_type and not include_answers:
                 space_val = item_solution_space_cm(item, q)
-                if space_val > 0:
+                space_lines = solution_space_line_count(item)
+                if space_lines:
+                    lines.append(f"\\mathbanksolutionlines{{{space_lines}}}")
+                elif space_val > 0:
                     remaining_space = max(0.0, space_val - figure_solution_box_height) if (
                         fig_body and figure_in_solution_box) else space_val
                     if remaining_space > 0:

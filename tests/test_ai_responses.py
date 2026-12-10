@@ -1,4 +1,4 @@
-"""Responses wire contract, real local HTTP streams, and failure preservation."""
+"""Responses wire contract and local streams, based on Arlen-LT's PR #28 tests."""
 import contextlib
 import json
 import threading
@@ -116,6 +116,7 @@ def test_actual_http_sse_is_compatible_with_existing_consumers(stream):
             lines = list(response.iter_lines())
             assert lines[-1] == b"data: [DONE]"
             assert json.loads(lines[0][6:])["choices"][0]["delta"]["content"] == "答案：$x=2$"
+            assert json.loads(lines[-2][6:])["choices"][0]["finish_reason"] == "stop"
         else:
             body = response.json()
             assert body["choices"][0]["message"]["content"] == "答案：$x=2$"
@@ -155,3 +156,34 @@ def test_stream_can_receive_text_only_in_terminal_event():
         lines = list(response.iter_lines())
         assert json.loads(lines[0][6:])["choices"][0]["delta"]["content"] == "答案：$x=2$"
         assert lines[-1] == b"data: [DONE]"
+
+
+def test_existing_relay_base_keeps_chat_completions():
+    body = {"choices": [{"message": {"content": "chat result"}, "finish_reason": "stop"}]}
+    with gateway(body=body) as (env, received):
+        env.pop("ZHONGZHAN_GPT_API_PROTOCOL")
+        provider = resolve_text_provider("ZHONGZHAN_GPT/custom", env)
+        payload = {"model": "custom", "messages": [{"role": "user", "content": "题目"}]}
+        assert post_chat_completion(provider, payload, timeout=3).json() == body
+        assert [(url, request) for url, _, request in received] == [("/v1/chat/completions", payload)]
+
+
+def test_setting_is_persisted_and_an_old_client_can_omit_it(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from mathbank import settings_api
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(settings_api.os, "environ", {})
+    app = FastAPI()
+    app.include_router(settings_api.create_settings_router(get_env_file=lambda: path))
+    with TestClient(app) as client:
+        assert client.get("/api/settings").json()["zhongzhan_gpt_api_protocol"] == "auto"
+        assert client.post("/api/settings/save", data={"zhongzhan_gpt_api_protocol": "responses",
+                                             "zhongzhan_claude_api_protocol": "chat_completions"}).status_code == 200
+        assert client.post("/api/settings/save", data={}).status_code == 200
+        saved = path.read_text()
+        assert saved.count("ZHONGZHAN_GPT_API_PROTOCOL=responses") == 1
+        assert client.get("/api/settings").json()["zhongzhan_claude_api_protocol"] == "chat_completions"
+        assert client.post("/api/settings/save", data={"zhongzhan_gpt_api_protocol": "typo"}).status_code == 400
+        assert path.read_text() == saved

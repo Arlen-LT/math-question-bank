@@ -1,5 +1,7 @@
 """Responses transport adapter for the existing chat-shaped task contracts.
 
+Based on Arlen-LT's adapter in PR #28.
+
 Always request SSE: Responses gateways may require stream=true and store=false.
 Business flows still consume chat JSON or chat SSE, with terminal-state checks.
 """
@@ -60,7 +62,77 @@ def chat_result(body):
     return {"choices": [{"message": {"content": "".join(text)}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": usage.get("input_tokens", 0),
                       "completion_tokens": usage.get("output_tokens", 0),
-                      "total_tokens": usage.get("total_tokens", 0)}}
+                      "total_tokens": usage.get("total_tokens", 0),
+                      "prompt_tokens_details": usage.get("input_tokens_details") or {},
+                      "completion_tokens_details": usage.get("output_tokens_details") or {}}}
+
+
+class _EventReader:
+    """Parse Responses events without depending on transport framing."""
+
+    def __init__(self):
+        self.data = []
+        self.size = 0
+
+    def push(self, line):
+        self.size += len(line)
+        if self.size > 32 * 1024 * 1024:
+            raise ValueError("Responses 响应超过读取上限。")
+        line = line.decode("utf-8") if isinstance(line, bytes) else line
+        if not line:
+            return self.flush()
+        if line.startswith("data:"):
+            value = line[5:].lstrip()
+            if value != "[DONE]":
+                self.data.append(value)
+        return None
+
+    def flush(self):
+        if not self.data:
+            return None
+        event = json.loads("\n".join(self.data))
+        self.data.clear()
+        return event
+
+
+def _chunk(delta, *, finish_reason=None, usage=None):
+    event = {"choices": [{"delta": delta, "finish_reason": finish_reason}]}
+    if usage is not None:
+        event["usage"] = usage
+    return ("data: " + json.dumps(event, ensure_ascii=False)).encode("utf-8")
+
+
+class _ChatStream:
+    def __init__(self):
+        self.emitted = []
+        self.result = None
+
+    def push(self, event):
+        kind = event.get("type", "")
+        if kind == "response.output_text.delta":
+            delta = event.get("delta", "")
+            self.emitted.append(delta)
+            return (_chunk({"content": delta}),)
+        if kind == "response.reasoning_summary_text.delta":
+            return (_chunk({"reasoning_content": event.get("delta", "")}),)
+        if kind in {"response.refusal.delta", "response.refusal.done"}:
+            raise ValueError("Responses 拒绝了本次请求。")
+        if kind in {"error", "response.failed", "response.incomplete", "response.cancelled"}:
+            raise ValueError("Responses 响应失败或未完成。")
+        if kind != "response.completed":
+            return ()
+        self.result = chat_result(event["response"])
+        content = self.result["choices"][0]["message"]["content"]
+        sent = "".join(self.emitted)
+        if not content.startswith(sent):
+            raise ValueError("Responses 流式内容与最终结果不一致。")
+        remaining = (_chunk({"content": content[len(sent):]}),) if len(content) > len(sent) else ()
+        return (*remaining, _chunk({}, finish_reason="stop", usage=self.result["usage"]), b"data: [DONE]")
+
+    def complete(self):
+        if self.result is None:
+            raise ValueError("Responses 连接中断，未收到完整结果。")
+        return self.result
 
 
 class ResponsesAdapter:
@@ -72,22 +144,14 @@ class ResponsesAdapter:
         return getattr(self.response, name)
 
     def _events(self):
-        data, size = [], 0
+        reader = _EventReader()
         for line in self.response.iter_lines():
-            line = line.decode("utf-8") if isinstance(line, bytes) else line
-            size += len(line)
-            if size > 32 * 1024 * 1024:
-                raise ValueError("Responses 响应超过读取上限。")
-            if not line:
-                if data:
-                    yield json.loads("\n".join(data))
-                    data = []
-            elif line.startswith("data:"):
-                value = line[5:].lstrip()
-                if value != "[DONE]":
-                    data.append(value)
-        if data:
-            yield json.loads("\n".join(data))
+            event = reader.push(line)
+            if event is not None:
+                yield event
+        event = reader.flush()
+        if event is not None:
+            yield event
 
     def _is_json(self):
         return "application/json" in self.response.headers.get("Content-Type", "").lower()
@@ -99,54 +163,33 @@ class ResponsesAdapter:
             if self._is_json():
                 self._result = chat_result(self.response.json())
             else:
+                stream = _ChatStream()
                 for event in self._events():
-                    kind = event.get("type", "")
-                    if kind in {"error", "response.failed", "response.incomplete"}:
-                        raise ValueError("Responses 响应失败或未完成。")
-                    if kind == "response.completed":
-                        self._result = chat_result(event["response"])
+                    stream.push(event)
+                    if stream.result is not None:
                         break
-                if self._result is None:
-                    raise ValueError("Responses 连接中断，未收到完整结果。")
+                self._result = stream.complete()
             return self._result
         finally:
             self.close()
 
     def iter_lines(self):
-        emitted_text = ""
         try:
             if self._is_json():
                 body = self.json()
-                yield self._chunk({"content": body["choices"][0]["message"]["content"]})
+                yield _chunk({"content": body["choices"][0]["message"]["content"]})
+                yield _chunk({}, finish_reason="stop", usage=body["usage"])
                 yield b"data: [DONE]"
                 return
+            stream = _ChatStream()
             for event in self._events():
-                kind = event.get("type", "")
-                if kind == "response.output_text.delta":
-                    delta = event.get("delta", "")
-                    emitted_text += delta
-                    yield self._chunk({"content": delta})
-                elif kind == "response.reasoning_summary_text.delta":
-                    yield self._chunk({"reasoning_content": event.get("delta", "")})
-                elif kind == "response.refusal.delta":
-                    raise ValueError("Responses 拒绝了本次请求。")
-                elif kind in {"error", "response.failed", "response.incomplete"}:
-                    raise ValueError("Responses 响应失败或未完成。")
-                elif kind == "response.completed":
-                    complete = chat_result(event["response"])["choices"][0]["message"]["content"]
-                    if not complete.startswith(emitted_text):
-                        raise ValueError("Responses 流式内容与最终结果不一致。")
-                    if len(complete) > len(emitted_text):
-                        yield self._chunk({"content": complete[len(emitted_text):]})
-                    yield b"data: [DONE]"
+                yield from stream.push(event)
+                if stream.result is not None:
+                    self._result = stream.result
                     return
-            raise ValueError("Responses 连接中断，未收到完整结果。")
+            stream.complete()
         finally:
             self.close()
-
-    @staticmethod
-    def _chunk(delta):
-        return ("data: " + json.dumps({"choices": [{"delta": delta}]}, ensure_ascii=False)).encode("utf-8")
 
     def close(self):
         self.response.close()

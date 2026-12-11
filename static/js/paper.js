@@ -25,7 +25,8 @@
             section_order: [],
             solution_space_default: '7.0',
             show_notice: true,
-            show_secret: true
+            show_secret: true,
+            handout_notes: { knowledge: '', summary: '' }
         },
         filters: {
             compulsory: '',
@@ -50,6 +51,7 @@
         aiReferenceMode: 'recent_gaokao',
         aiReferenceKey: '',
         aiSelectionBusy: false,
+        handoutNotesBusy: false,
         aiReferenceExams: [],
         aiReferenceLoaded: false,
         aiReferenceLoading: false,
@@ -1106,7 +1108,7 @@
                     <div class="workspace-filter-grid">
                         <label>主标题<input type="text" id="paperMetaTitle" value="${escapeHtml(meta.title)}" oninput="updatePaperMeta('title', this.value)" onchange="updatePaperMeta('title', this.value)" class="glass-input"></label>
                         <label>副标题 / 备注<input type="text" id="paperMetaSubtitle" value="${escapeHtml(meta.subtitle)}" oninput="updatePaperMeta('subtitle', this.value)" onchange="updatePaperMeta('subtitle', this.value)" class="glass-input"></label>
-                        <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select"><option value="exam_19" ${meta.paper_type === 'exam_19' ? 'selected' : ''}>19题高考卷（含答题卡）</option><option value="exam" ${meta.paper_type === 'exam' ? 'selected' : ''}>常规试卷</option><option value="quiz" ${meta.paper_type === 'quiz' ? 'selected' : ''}>日常小练</option></select></label>
+                        <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select"><option value="exam_19" ${meta.paper_type === 'exam_19' ? 'selected' : ''}>19题高考卷（含答题卡）</option><option value="exam" ${meta.paper_type === 'exam' ? 'selected' : ''}>常规试卷</option><option value="quiz" ${meta.paper_type === 'quiz' ? 'selected' : ''}>日常小练</option><option value="handout" ${meta.paper_type === 'handout' ? 'selected' : ''}>试听讲义</option></select></label>
                     </div>
                 </section>
                 <section id="paperAiDetails" class="paper-configuration-panel paper-ai-details paper-control-section" aria-labelledby="togglePaperAiBtn" ${window.PaperStore.isAiExpanded ? '' : 'hidden'}>
@@ -1250,7 +1252,7 @@
     window.updatePaperMeta = function (key, value) {
         window.PaperStore.meta[key] = value;
         if (key === 'paper_type') {
-            const newDefault = value === 'exam_19' ? '0.0' : '7.0';
+            const newDefault = (value === 'exam_19' || value === 'handout') ? '0.0' : '7.0';
             window.PaperStore.meta.solution_space_default = newDefault;
             window.PaperStore.cart.forEach(item => {
                 item.solution_space = newDefault;
@@ -2277,6 +2279,7 @@
                                 </div>
                             </div>
                             <!-- Solution Space Selector -->
+                            ${meta.paper_type === 'handout' ? '' : `
                             <div class="flex items-center space-x-1 text-xs">
                                 <span class="text-slate-500 font-semibold dark:text-slate-300 flex items-center space-x-1">
                                     <i class="fa-solid fa-arrows-up-down text-brand-500"></i>
@@ -2295,6 +2298,7 @@
                                 </select>
                                 <input type="number" min="0" max="30" step="0.5" aria-label="全卷解答题留白厘米，0到30" title="可手动输入0到30厘米" value="${normalizePaperSolutionSpace(meta.solution_space_default, meta.paper_type === 'exam_19' ? 0 : 7).toFixed(1)}" onchange="window.updateGlobalSolutionSpace(this.value)" class="paper-global-solution-input w-16 px-1 py-1 rounded border border-brand-200 text-center"><span>cm</span>
                             </div>
+                            `}
                         </div>
                     </div>
 
@@ -2309,6 +2313,9 @@
                         <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="导出可编辑 Word 试卷正文"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
                         <button type="button" onclick="exportPaperBundle()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="打包导出 LaTeX 源码、插图及编译好的 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
                     </div>
+                    ${meta.paper_type === 'handout' ? `
+                        <button type="button" onclick="window.generateHandoutNotes()" ${totalCount > 0 && !cartIncomplete && !window.PaperStore.handoutNotesBusy ? '' : 'disabled'} class="glass-btn paper-handout-notes-action" title="根据当前卷面题目生成知识要点与方法小结"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>${window.PaperStore.handoutNotesBusy ? '生成中…' : 'AI 生成讲义要点'}</span></button>
+                    ` : ''}
                     ${meta.paper_type === 'exam_19' ? `
                         <button type="button" onclick="exportPaperPdf('sheet')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-answer-sheet-action" title="编译并打开 A3 双面答题卡 PDF 预览"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>答题卡 PDF 预览</span></button>
                     ` : ''}
@@ -2573,6 +2580,9 @@
     }
 
     function renderA4Header(meta, totalCount, totalScore, totalPages) {
+        if (meta.paper_type === 'handout') {
+            return `<div class="handout-cover-header">${renderHandoutCover(meta)}</div>`;
+        }
         const isExamType = (meta.paper_type === 'exam' || meta.paper_type === 'exam_19');
         return `
             <!-- Top Secret Mark Bar -->
@@ -2768,7 +2778,7 @@
             ${pageIndex === 0 ? `<div class="paper-page-header">${renderA4Header(meta, totalCount, totalScore, totalPages)}</div>` : ''}
             <div class="paper-page-content space-y-1.5 text-[13px]"></div>
             <div class="paper-page-footer absolute bottom-5 left-0 right-0 text-center text-xs font-serif text-slate-700 tracking-wider">
-                数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）
+                ${getPaperPageFooterText(meta, pageIndex, totalPages)}
             </div>
         `;
         updateMeasuredA4Page(page, pageIndex, totalPages, pageLimit, blocks);
@@ -2798,7 +2808,7 @@
         } else if (!isExpanded && notice) {
             notice.remove();
         }
-        page.querySelector('.paper-page-footer').textContent = `数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+        page.querySelector('.paper-page-footer').textContent = getPaperPageFooterText(meta, pageIndex, totalPages);
     }
 
     function getA4PageHeightLimits(firstPage, firstContent, firstFooter) {
@@ -3040,6 +3050,22 @@
     window.rebalanceA4PaperPages = rebalanceA4PaperPages;
 
     function getNumberedPaperSections(cart, meta, getQuestion) {
+        if (meta.paper_type === 'handout') {
+            const sections = HANDOUT_SECTIONS.map(section => ({
+                type: section.key,
+                label: section.label,
+                items: []
+            }));
+            let number = 1;
+            for (const item of cart) {
+                const question = getQuestion(item);
+                if (!question?.content?.trim()) continue;
+                const type = question.question_type || 'single_choice';
+                const section = sections.find(entry => entry.type === handoutSectionKeyForType(type));
+                section.items.push({...item, questionNumber: number++, qType: type});
+            }
+            return sections;
+        }
         const grouped = new Map();
         for (const item of cart) {
             const question = getQuestion(item);
@@ -3063,7 +3089,7 @@
                 <div class="a4-paper-sheet w-full max-w-[794px] h-[1123px] bg-white text-slate-900 px-10 py-12 shadow-2xl rounded-sm border border-slate-300 font-serif leading-relaxed relative overflow-hidden select-none">
                     ${renderA4Header(meta, totalCount, totalScore, 1)}
                     <div class="text-center py-24 text-slate-400 font-sans text-xs">暂无试题数据，请在左侧点击“加入试卷”添加题目</div>
-                    <div class="paper-page-footer absolute left-0 right-0 text-center text-xs font-serif text-slate-700">数学试题第 1 页（共 1 页）</div>
+                    <div class="paper-page-footer absolute left-0 right-0 text-center text-xs font-serif text-slate-700">${getPaperPageFooterText(meta, 0, 1)}</div>
                 </div>
             `;
         }
@@ -3073,12 +3099,15 @@
         const secNums = ['一', '二', '三', '四', '五'];
         let secIdx = 0;
         const isExam19 = (meta.paper_type === 'exam_19');
+        const isHandout = (meta.paper_type === 'handout');
 
-        sections.forEach(({type: qType, items}, sectionIndex) => {
+        sections.forEach((section, sectionIndex) => {
+            const qType = section.type;
+            const items = section.items;
+            const sectionLabel = section.label || '';
             const secNum = secNums[secIdx] || (secIdx + 1);
             secIdx++;
 
-            const writtenType = isWrittenQuestionType(qType);
             const typeLabel = escapeHtml(getQuestionTypeCn(qType));
             const safeType = escapeHtml(qType);
             const count = items.length;
@@ -3086,7 +3115,11 @@
             const unitScore = normalizePaperScore(items[0]?.score);
 
             let secHeaderText = '';
-            if (meta.paper_type === 'quiz') {
+            let secHeaderClass = 'text-slate-900';
+            if (isHandout) {
+                secHeaderText = sectionLabel ? `【${sectionLabel}】` : '';
+                secHeaderClass = 'text-red-600';
+            } else if (meta.paper_type === 'quiz') {
                 if (qType === 'single_choice') {
                     secHeaderText = `${secNum}、单选题`;
                 } else if (qType === 'multi_choice') {
@@ -3113,14 +3146,15 @@
                 qType: qType,
                 html: `
                     <div class="paper-sec-block mb-3 flex items-start gap-3" data-qtype="${safeType}">
-                        <h3 class="flex-1 min-w-0 font-bold font-serif mt-2 mb-2 text-slate-900">${secHeaderText}</h3>
-                        ${isExam19 ? '' : `
+                        <h3 class="flex-1 min-w-0 font-bold font-serif mt-2 mb-2 ${secHeaderClass}">${secHeaderText}</h3>
+                        ${(isExam19 || isHandout) ? '' : `
                         <div class="paper-section-controls flex shrink-0 gap-1 print:hidden" aria-label="${typeLabel}大题排序">
                             <button type="button" data-section-move="up" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'up')" ${sectionIndex === 0 ? 'disabled' : ''}
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="上移${typeLabel}大题" title="上移整个大题">↑ 上移</button>
                             <button type="button" data-section-move="down" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'down')" ${sectionIndex === sections.length - 1 ? 'disabled' : ''}
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="下移${typeLabel}大题" title="下移整个大题">↓ 下移</button>
                         </div>`}
+                        ${isHandout && items.length === 0 ? renderHandoutNoteBlock(qType) : ''}
                     </div>
                 `
             });
@@ -3128,6 +3162,10 @@
             items.forEach((item, subIdx) => {
                 const globalQIndex = item.questionNumber;
                 const q = window.PaperStore.questionsMap[item.id];
+                const itemQType = isHandout ? (item.qType || 'detailed_answer') : qType;
+                const itemWritten = isWrittenQuestionType(itemQType);
+                const itemIsChoice = itemQType === 'single_choice' || itemQType === 'multi_choice';
+                const itemSafeType = isHandout ? escapeHtml(itemQType) : safeType;
                 const rawContent = q?.content ?? '';
                 const figAlign = getQuestionFigAlign(q);
                 const figSize = getQuestionFigSize(q);
@@ -3138,8 +3176,8 @@
                 const solutionLines = getPaperSolutionLines(item);
                 let isSolSpaceEmbedded = false;
 
-                if (writtenType) {
-                    const defaultFallback = meta.paper_type === 'exam_19' ? '0.0' : '7.0';
+                if (!isHandout && itemWritten) {
+                    const defaultFallback = (meta.paper_type === 'exam_19' || meta.paper_type === 'handout') ? '0.0' : '7.0';
                     const defaultSpace = parseFloat(meta.solution_space_default !== undefined ? meta.solution_space_default : defaultFallback);
                     solSpaceCm = solutionLines === null
                         ? normalizePaperSolutionSpace(item.solution_space ?? defaultSpace)
@@ -3151,7 +3189,7 @@
                     }
                 }
 
-                const isChoiceQuestion = qType === 'single_choice' || qType === 'multi_choice';
+                const isChoiceQuestion = itemIsChoice;
                 const choiceContentParts = isChoiceQuestion
                     ? splitChoiceContentForPaperPreview(rawContent)
                     : { stemRaw: rawContent, choicesRaw: '' };
@@ -3198,7 +3236,7 @@
                 }
 
                 let solutionBlankHtml = '';
-                if (writtenType) {
+                if (!isHandout && itemWritten) {
                     const lineHeight = solutionLines === null ? 0 : PAPER_SOLUTION_LINES.px;
                     const spacePx = lineHeight ? solutionLines * lineHeight : Math.round(solSpaceCm * 96 / 2.54);
                     const isZero = solSpaceCm <= 0;
@@ -3260,9 +3298,9 @@
                     ? `<span class="paper-written-points">（${Number(item.score)}&nbsp;分）</span>` : '';
                 const itemHtml = `
                     <div class="paper-q-item group relative text-[13px] leading-normal font-serif p-2 rounded-xl border border-transparent hover:border-brand-200 hover:bg-brand-50/30 transition-colors duration-200 cursor-grab active:cursor-grabbing mb-2"
-                        draggable="true"
+                        draggable="${isHandout ? 'false' : 'true'}"
                         data-qid="${q ? q.id : ''}"
-                        data-qtype="${safeType}"
+                        data-qtype="${itemSafeType}"
                         data-sub-index="${subIdx}"
                         ondragstart="onPaperCanvasDragStart(event, ${q ? q.id : 0}, ${subIdx}, this.dataset.qtype)"
                         ondragover="onPaperCanvasDragOver(event)"
@@ -3273,24 +3311,26 @@
 
                         <!-- Hover Action Bar: Drag Handle & Quick Move/Remove Buttons -->
                         <div class="paper-canvas-toolbar absolute right-2 top-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-[10px] font-sans select-none z-10">
-                            ${writtenType ? `<button type="button" data-paper-solution-lines="${q.id}"
+                            ${(!isHandout && itemWritten) ? `<button type="button" data-paper-solution-lines="${q.id}"
                                 class="toolbar-btn px-1 py-0.5" title="回车增加一行，退格减少一行"
                                 aria-keyshortcuts="Enter Backspace" onkeydown="window.editPaperSolutionLines(event, ${q.id})"
                                 onclick="this.focus({preventScroll: true})">${solutionLines === null ? '留白行数' : `留白 ${solutionLines} 行`}</button>` : ''}
                             <span class="toolbar-label font-medium mr-0.5"><i class="fa-solid fa-grip-vertical"></i> 按住拖拽排序</span>
+                            ${isHandout ? '' : `
                             <button type="button" data-paper-move="up" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'up', this)" ${subIdx === 0 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="上移第 ${globalQIndex} 题" title="上移">
                                 <i class="fa-solid fa-chevron-up"></i>
                             </button>
                             <button type="button" data-paper-move="down" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'down', this)" ${subIdx === items.length - 1 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="下移第 ${globalQIndex} 题" title="下移">
                                 <i class="fa-solid fa-chevron-down"></i>
                             </button>
+                            `}
                             <button onclick="event.stopPropagation(); window.removeFromCart(${q ? q.id : 0})" class="toolbar-btn p-0.5 hover:text-rose-500" title="移出试卷">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
                         </div>
 
-                        <div class="${writtenType ? 'paper-written-question' : 'flex items-baseline'}">
-                            ${writtenType ? `<div class="paper-written-heading flex items-baseline">${numberHtml}${pointsHtml}</div>` : numberHtml}
+                        <div class="${itemWritten ? 'paper-written-question' : 'flex items-baseline'}">
+                            ${itemWritten ? `<div class="paper-written-heading flex items-baseline">${numberHtml}${pointsHtml}</div>` : numberHtml}
                             <div class="paper-question-content min-w-0 flex-1">
                                 ${stemLine}
                                 ${solutionBlankHtml}
@@ -3324,7 +3364,7 @@
                     ${initialContent}
                 </div>
                 <div class="paper-page-footer absolute bottom-5 left-0 right-0 text-center text-xs font-serif text-slate-700 tracking-wider">
-                    数学试题第 1 页（共 1 页）
+                    ${getPaperPageFooterText(meta, 0, 1)}
                 </div>
             </div></div>
         `;
@@ -3332,7 +3372,7 @@
 
     window.movePaperSection = function (qType, direction) {
         const store = window.PaperStore;
-        if (store.meta.paper_type === 'exam_19' || !['up', 'down'].includes(direction)) return;
+        if (store.meta.paper_type === 'exam_19' || store.meta.paper_type === 'handout' || !['up', 'down'].includes(direction)) return;
         const present = store.cart.map(item => store.questionsMap[item.id])
             .filter(q => q && q.content && q.content.trim())
             .map(q => q.question_type || 'single_choice');
@@ -3996,6 +4036,7 @@
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
+                handout_notes: window.PaperStore.meta.handout_notes,
                 target: target,
                 questions: cartQuestions
             };
@@ -4514,6 +4555,7 @@
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
+                handout_notes: window.PaperStore.meta.handout_notes,
                 questions: buildCartQuestionsPayload()
             };
             await generateAndDownloadWord(payload);
@@ -4545,6 +4587,7 @@
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
+                handout_notes: window.PaperStore.meta.handout_notes,
                 questions: cartQuestions
             };
 
@@ -4619,6 +4662,7 @@
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
+                handout_notes: window.PaperStore.meta.handout_notes,
                 solution_space_default: window.PaperStore.meta.solution_space_default,
                 questions: cart
             };
@@ -4918,10 +4962,11 @@
                 window.PaperStore.meta.subtitle = paper.subtitle || '';
                 window.PaperStore.meta.paper_type = paper.paper_type || 'exam';
                 window.PaperStore.meta.solution_space_default = paper.solution_space_default
-                    ?? (paper.paper_type === 'exam_19' ? '0.0' : '7.0');
+                    ?? ((paper.paper_type === 'exam_19' || paper.paper_type === 'handout') ? '0.0' : '7.0');
                 window.PaperStore.meta.section_order = normalizeSectionOrder(paper.section_order);
                 window.PaperStore.meta.show_notice = paper.show_notice !== false;
                 window.PaperStore.meta.show_secret = paper.show_secret !== false;
+                window.PaperStore.meta.handout_notes = paper.handout_notes || { knowledge: '', summary: '' };
 
                 // Rebuild cart & questionsMap
                 window.PaperStore.cart = [];
@@ -5091,6 +5136,153 @@
         };
         return Object.prototype.hasOwnProperty.call(map, type) ? map[type] : type;
     }
+
+    const HANDOUT_SECTIONS = [
+        { key: 'knowledge', label: '知识要点' },
+        { key: 'example', label: '例题讲解' },
+        { key: 'summary', label: '方法小结' },
+        { key: 'basic', label: '基础练习' },
+        { key: 'consolidation', label: '巩固练习' }
+    ];
+
+    function handoutSectionKeyForType(type) {
+        if (type === 'detailed_answer') return 'example';
+        if (['single_choice', 'multi_choice', 'fill_in_blank'].includes(type)) return 'basic';
+        return 'consolidation';
+    }
+
+    function renderHandoutCover(meta) {
+        const brand = (meta.title && meta.title.trim()) ? escapeHtml(meta.title) : '曹杨校区';
+        const topic = (meta.subtitle && meta.subtitle.trim()) ? escapeHtml(meta.subtitle) : '';
+        return `
+            <div class="handout-cover w-full flex flex-col items-center justify-center text-center" style="min-height: 820px;">
+                <div contenteditable="true" oninput="updatePaperMeta('title', this.innerText)" onblur="saveMetaToStorage()"
+                    title="点击修改机构/校区名" placeholder="+ 点击添加机构/校区名"
+                    class="outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
+                    style="font-size:56px;line-height:1.25;color:#3a3a3a;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;min-width:160px;">${brand}</div>
+                <div class="select-none" style="font-size:48px;line-height:1.25;color:#3a3a3a;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;margin-top:18px;letter-spacing:0.35em;">试 听 讲 义</div>
+                ${topic ? `<div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
+                    title="点击修改课程主题" placeholder="+ 点击添加课程主题"
+                    class="outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
+                    style="font-size:18px;line-height:1.4;color:#3a3a3a;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:16px;min-width:120px;">${topic}</div>` : ''}
+                <div class="select-none" style="font-size:16px;line-height:2.4;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:48px;">
+                    <div>任课老师：<span style="display:inline-block;width:140px;border-bottom:1px solid #111;"></span></div>
+                    <div>班主任：<span style="display:inline-block;width:140px;border-bottom:1px solid #111;"></span></div>
+                    <div>时间：<span style="display:inline-block;width:140px;border-bottom:1px solid #111;"></span></div>
+                </div>
+            </div>
+        `;
+    }
+
+    function getPaperPageFooterText(meta, pageIndex, totalPages) {
+        if (meta.paper_type === 'handout') {
+            return `G-force　寄语：不积跬步，无以至千里；不积小流，无以成江海。　第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+        }
+        return `数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+    }
+
+    function getHandoutNotes() {
+        const notes = window.PaperStore && window.PaperStore.meta.handout_notes;
+        return (notes && typeof notes === 'object') ? notes : {};
+    }
+
+    function renderHandoutNoteBlock(key) {
+        const raw = String(getHandoutNotes()[key] || '').trim();
+        const safeKey = escapeHtml(key);
+        if (!raw) {
+            return `
+                <div class="handout-note-block" data-handout-note-key="${safeKey}">
+                    <div class="handout-note-empty text-xs text-slate-400 py-2">点击「AI 生成讲义要点」填充本节</div>
+                    <div style="min-height:96px;" class="select-none" aria-hidden="true"></div>
+                </div>
+            `;
+        }
+        const rendered = formatQuestionContentHtml(raw, null, 'right', false, false, 'auto', {}, true);
+        return `
+            <div class="handout-note-block" data-handout-note-key="${safeKey}">
+                <div class="handout-note-render text-sm leading-relaxed text-slate-800">${rendered}</div>
+                <div class="handout-note-actions print:hidden mt-1">
+                    <button type="button" onclick="window.toggleHandoutNoteEdit('${safeKey}')" class="min-h-[32px] px-2 rounded-md text-[10px] font-sans text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-all">编辑本节文字</button>
+                </div>
+            </div>
+        `;
+    }
+
+    window.toggleHandoutNoteEdit = function (key) {
+        const block = document.querySelector(`[data-handout-note-key="${key}"]`);
+        if (!block || block.querySelector('.handout-note-edit')) return;
+        const raw = String(getHandoutNotes()[key] || '');
+        block.innerHTML = `
+            <textarea class="handout-note-edit w-full min-h-[120px] rounded-lg border border-brand-200 bg-brand-50/40 p-2 text-xs font-sans text-slate-800 outline-none focus:ring-2 focus:ring-brand-200" spellcheck="false">${escapeHtml(raw)}</textarea>
+            <div class="flex items-center gap-1 mt-1 print:hidden">
+                <button type="button" onclick="window.saveHandoutNoteEdit('${escapeHtml(key)}')" class="min-h-[32px] px-2 rounded-md text-[10px] font-sans font-bold text-white bg-brand-600 hover:bg-brand-700 transition-all">保存</button>
+                <button type="button" onclick="window.cancelHandoutNoteEdit()" class="min-h-[32px] px-2 rounded-md text-[10px] font-sans text-slate-500 hover:bg-slate-100 transition-all">取消</button>
+            </div>
+        `;
+        const textarea = block.querySelector('textarea');
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    };
+
+    window.saveHandoutNoteEdit = function (key) {
+        const textarea = document.querySelector(`[data-handout-note-key="${key}"] .handout-note-edit`);
+        if (!textarea) return;
+        const notes = getHandoutNotes();
+        notes[key] = textarea.value;
+        window.PaperStore.meta.handout_notes = notes;
+        saveMetaToStorage();
+        window.renderPaperCanvas();
+    };
+
+    window.cancelHandoutNoteEdit = function () {
+        window.renderPaperCanvas();
+    };
+
+    window.generateHandoutNotes = async function () {
+        if (window.PaperStore.handoutNotesBusy) return;
+        const cart = window.PaperStore.cart;
+        if (cart.length === 0) {
+            if (window.showToast) window.showToast('卷面为空，请先加入本节课的题目', 'warning');
+            return;
+        }
+        if (getMissingCartQuestionIds().length > 0) {
+            if (window.showToast) window.showToast('部分题目尚未加载完整，请稍候或重新加载后再生成', 'warning');
+            return;
+        }
+        window.PaperStore.handoutNotesBusy = true;
+        window.renderPaperCanvas();
+        try {
+            const payload = {
+                title: window.PaperStore.meta.title,
+                subtitle: window.PaperStore.meta.subtitle,
+                questions: window.PaperStore.cart.map(item => ({
+                    id: item.id,
+                    score: normalizePaperScore(item.score)
+                }))
+            };
+            const res = await fetch('/api/paper/ai-handout-notes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.status === 'success') {
+                window.PaperStore.meta.handout_notes = {
+                    knowledge: data.data.knowledge || '',
+                    summary: data.data.summary || ''
+                };
+                saveMetaToStorage();
+                if (window.showToast) window.showToast(`讲义要点已生成（${data.data.model_label || 'AI'}）`, 'success');
+            } else {
+                if (window.showToast) window.showToast(data.message || '讲义要点生成失败', 'error');
+            }
+        } catch (e) {
+            if (window.showToast) window.showToast('讲义要点生成请求异常', 'error');
+        } finally {
+            window.PaperStore.handoutNotesBusy = false;
+            window.renderPaperCanvas();
+        }
+    };
 
     function getDifficultyBadge(diff) {
         if (!diff) return '';

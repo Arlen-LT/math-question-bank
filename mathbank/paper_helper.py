@@ -29,7 +29,9 @@ from sqlalchemy.orm import Session
 from mathbank.database import Question, Paper, PaperQuestion, QuestionCurriculum
 from mathbank.paths import TEMPLATES_DIR
 from mathbank.question_types import (
-    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+    EXAM_19_STARTS, LECTURE_SECTION_LABELS, LECTURE_SECTION_ORDER,
+    PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type,
+    lecture_section_of_type, paper_type_order,
 )
 from mathbank.latex_diagnostics import build_local_latex_diagnostic, extract_missing_glyphs
 from mathbank.asset_security import AssetSecurityError, resolve_upload_asset
@@ -894,6 +896,34 @@ def _paper_font_size(role: str) -> str:
     return rf"\fontsize{{{size:g}bp}}{{{leading:g}bp}}\selectfont"
 
 
+def _handout_cover_lines(paper_title: str, sub_title: str) -> list[str]:
+    """LaTeX cover page matching the supplied 试听讲义 Word template."""
+    brand = _escape_paper_type_label(paper_title or "曹杨校区")
+    topic = _escape_paper_type_label(sub_title) if sub_title else ""
+    lines = [
+        r"\thispagestyle{empty}",
+        r"\vspace*{3.1cm}",
+        r"\begin{center}",
+        rf"{{\heiti\fontsize{{56bp}}{{64bp}}\selectfont\color[HTML]{{3A3A3A}}{brand}\par}}",
+        r"\vspace{1.0cm}",
+        r"{\heiti\fontsize{48bp}{56bp}\selectfont\color[HTML]{3A3A3A}试 \quad 听 \quad 讲 \quad 义\par}",
+    ]
+    if topic:
+        lines.append(r"\vspace{0.8cm}")
+        lines.append(rf"{{\heiti\fontsize{{18bp}}{{26bp}}\selectfont\color[HTML]{{3A3A3A}}{topic}\par}}")
+    lines.extend([
+        r"\vspace{2.4cm}",
+        r"{\heiti\fontsize{16bp}{24bp}\selectfont",
+        r"任课老师：\underline{\hspace{3.4cm}}\\[1.6em]",
+        r"班\hspace{1em}主任：\underline{\hspace{3.4cm}}\\[1.6em]",
+        r"时\hspace{2em}间：\underline{\hspace{3.4cm}}",
+        r"}",
+        r"\end{center}",
+        r"\clearpage",
+    ])
+    return lines
+
+
 
 def build_latex_document(
     title: str,
@@ -905,12 +935,16 @@ def build_latex_document(
     show_notice: bool = True,
     question_types: list | None = None,
     section_order: list | None = None,
+    handout_notes: dict | None = None,
 ) -> str:
     """
     Generate LaTeX source code based on exam-zh document class matching 试卷类模板.tex.
     questions_data: list of dicts with keys 'question' (Question dict) and 'score' (int).
     """
-    paper_title = title.strip() or "2025 年普通高等学校招生全国统一考试(模拟卷)"
+    if paper_type == "handout":
+        paper_title = title.strip() or "曹杨校区"
+    else:
+        paper_title = title.strip() or "2025 年普通高等学校招生全国统一考试(模拟卷)"
     sub_title = subtitle.strip()
     
     total_q_count = len(questions_data)
@@ -1046,7 +1080,12 @@ def build_latex_document(
     lines.append(r"  title/top-sep=0pt,")
     lines.append(r"  title/bottom-sep=-6bp,")
     lines.append(r"  paren/show-paren=true,")
-    if include_answers:
+    if paper_type == "handout":
+        # 讲义正文始终不显示客观题答案；例题解析单独内嵌，练习答案放到文末参考答案。
+        lines.append(r"  paren/show-answer=false,")
+        lines.append(r"  fillin/show-answer=false,")
+        lines.append(r"  solution/show-solution=show-stay,")
+    elif include_answers:
         lines.append(r"  paren/show-answer=true,")
         lines.append(r"  fillin/show-answer=true,")
         lines.append(r"  solution/show-solution=show-stay,")
@@ -1071,6 +1110,14 @@ def build_latex_document(
     lines.append(r"    }")
     lines.append(r"}")
     lines.append(r"\everymath{\displaystyle}")
+    if paper_type == "handout":
+        lines.append(r"\usepackage{xcolor}")
+        lines.append(r"\usepackage{fancyhdr}")
+        lines.append(
+            r"\newcommand{\mathbanklecturesection}[1]{\par\vspace{10bp}"
+            r"\noindent{\color{red}\bfseries\fontsize{12bp}{18bp}\selectfont【#1】}"
+            r"\par\vspace{4bp}}"
+        )
     lines.append("")
     lines.append(f"\\title{{{paper_title}}}")
     lines.append(r"\subject[2.3em]{数学}")
@@ -1088,11 +1135,21 @@ def build_latex_document(
             lines.append(r"% \secret")
         lines.append("")
     
-    lines.append(r"\maketitle")
-    
-    if sub_title:
-        tex_sub_title = re.sub(r' {2,}', lambda m: r'\ ' * len(m.group(0)), sub_title)
-        lines.append(rf"{{\centering\rmfamily\mdseries{_paper_font_size('subtitle')} {tex_sub_title}\par}}")
+    if paper_type == "handout":
+        lines.append(r"\pagestyle{fancy}")
+        lines.append(r"\fancyhf{}")
+        lines.append(r"\renewcommand{\headrulewidth}{0pt}")
+        lines.append(
+            r"\fancyfoot[L]{\fontsize{9bp}{12bp}\selectfont G-force \quad "
+            r"\kaishu 寄语：不积跬步，无以至千里；不积小流，无以成江海。}"
+        )
+        lines.append(r"\fancyfoot[C]{\fontsize{9bp}{12bp}\selectfont 第 \thepage 页}")
+        lines.extend(_handout_cover_lines(paper_title, sub_title))
+    else:
+        lines.append(r"\maketitle")
+        if sub_title:
+            tex_sub_title = re.sub(r' {2,}', lambda m: r'\ ' * len(m.group(0)), sub_title)
+            lines.append(rf"{{\centering\rmfamily\mdseries{_paper_font_size('subtitle')} {tex_sub_title}\par}}")
         
     if is_exam_style:
         lines.append(r"\begin{center}")
@@ -1124,8 +1181,43 @@ def build_latex_document(
         
     labels = custom_type_labels(question_types)
     question_number = 1
-    for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
-        if q_type not in grouped or not grouped[q_type]:
+    handout_answer_lines: list[tuple[int, str]] = []
+    last_handout_section = None
+
+    if paper_type == "handout":
+        section_records: list[dict] = []
+        for section_key in LECTURE_SECTION_ORDER:
+            section_qtypes = [
+                q_type for q_type in paper_type_order(grouped, paper_type, question_types, section_order)
+                if lecture_section_of_type(q_type) == section_key and grouped.get(q_type)
+            ]
+            if section_qtypes:
+                section_records.extend(
+                    {"key": section_key, "label": LECTURE_SECTION_LABELS[section_key], "q_type": q_type}
+                    for q_type in section_qtypes
+                )
+            else:
+                section_records.append(
+                    {"key": section_key, "label": LECTURE_SECTION_LABELS[section_key], "q_type": None}
+                )
+    else:
+        section_records = [
+            {"key": None, "label": None, "q_type": q_type}
+            for q_type in paper_type_order(grouped, paper_type, question_types, section_order)
+            if q_type in grouped and grouped[q_type]
+        ]
+
+    for record in section_records:
+        section_key = record["key"]
+        q_type = record["q_type"]
+        if q_type is None:
+            lines.append(rf"\mathbanklecturesection{{{record['label']}}}")
+            note = str((handout_notes or {}).get(record["key"], "") or "").strip()
+            if note:
+                lines.append(clean_content_for_latex(note))
+            else:
+                lines.append(r"\mathbanksolutionspace{3.2cm}")
+            lines.append("")
             continue
         items = grouped[q_type]
         written_type = is_written_question_type(q_type)
@@ -1133,14 +1225,19 @@ def build_latex_document(
         count = len(items)
         sec_score = sum(it.get("score", 5) for it in items)
         unit_score = items[0].get("score", 5) if count > 0 else 5
-        
+
         if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
             question_number = EXAM_19_STARTS[q_type]
             lines.append(
                 rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
             )
 
-        if paper_type == "quiz":
+        if paper_type == "handout":
+            if section_key != last_handout_section:
+                lines.append(rf"\mathbanklecturesection{{{record['label']}}}")
+                lines.append("")
+                last_handout_section = section_key
+        elif paper_type == "quiz":
             if q_type == "single_choice":
                 section_header = "单选题"
             elif q_type == "multi_choice":
@@ -1149,6 +1246,8 @@ def build_latex_document(
                 section_header = "填空题"
             else:
                 section_header = "解答题" if q_type == "detailed_answer" else type_label
+            lines.append(f"\\section{{\n  {section_header}\n}}")
+            lines.append("")
         else:
             if q_type == "single_choice":
                 section_header = f"选择题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。\n  在每小题给出的四个选项中，只有一项是符合题目要求的。"
@@ -1158,9 +1257,8 @@ def build_latex_document(
                 section_header = f"填空题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。"
             else:
                 section_header = f"{'解答题' if q_type == 'detailed_answer' else type_label}：本题共 {count} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。"
-            
-        lines.append(f"\\section{{\n  {section_header}\n}}")
-        lines.append("")
+            lines.append(f"\\section{{\n  {section_header}\n}}")
+            lines.append("")
         
         for item in items:
             q = item.get("question", {})
@@ -1303,8 +1401,8 @@ def build_latex_document(
                     stem_text = cleaned_content
 
                 space_val = item_solution_space_cm(item, q)
-                is_sol_spaced = (written_type and not include_answers and space_val > 0
-                                 and solution_space_line_count(item) is None)
+                is_sol_spaced = (paper_type != "handout" and written_type and not include_answers
+                                 and space_val > 0 and solution_space_line_count(item) is None)
                 figure_solution_box_height = figure_height_reserve_cm
                 figure_in_solution_box = bool(
                     is_sol_spaced
@@ -1380,7 +1478,7 @@ def build_latex_document(
                 lines.append(r"\mathbankendquestionbody")
 
             # Inject solution space for detailed_answer questions on papers
-            if written_type and not include_answers:
+            if paper_type != "handout" and written_type and not include_answers:
                 space_val = item_solution_space_cm(item, q)
                 space_lines = solution_space_line_count(item)
                 if space_lines:
@@ -1394,25 +1492,40 @@ def build_latex_document(
             if not measure_question_body:
                 lines.append(f"\\end{{{env_name}}}")
 
-            if include_answers:
-                ans_text = q.get("answer_markdown", "").strip()
-                if ans_text:
+            emit_solution = (
+                (paper_type == "handout" and section_key == "example")
+                or (paper_type != "handout" and include_answers)
+            )
+            ans_text = q.get("answer_markdown", "").strip()
+            if ans_text:
+                answer_assets = q.get("answer_tikz_assets", [])
+                if not isinstance(answer_assets, list):
+                    answer_assets = []
+                cleaned_answer = clean_content_for_latex(
+                    ans_text,
+                    tikz_sources=_inline_tikz_sources(ans_text, answer_assets, ""),
+                )
+                if paper_type == "handout" and section_key != "example" and include_answers:
+                    handout_answer_lines.append((question_number, cleaned_answer))
+                if emit_solution:
                     lines.append("% MathBank-Field: answer_markdown")
                     if question_id is not None:
                         lines.append(rf"\typeout{{MathBank-Question-Start: {question_id} {question_number} answer_markdown}}")
                     lines.append(r"\begin{solution}")
-                    answer_assets = q.get("answer_tikz_assets", [])
-                    if not isinstance(answer_assets, list):
-                        answer_assets = []
-                    lines.append(clean_content_for_latex(
-                        ans_text,
-                        tikz_sources=_inline_tikz_sources(ans_text, answer_assets, ""),
-                    ))
+                    lines.append(cleaned_answer)
                     lines.append(r"\end{solution}")
             if question_id is not None:
                 lines.append(rf"\typeout{{MathBank-Question-Finish: {question_id}}}")
             lines.append("% MathBank-Question-End")
             question_number += 1
+            lines.append("")
+
+    if paper_type == "handout" and include_answers and handout_answer_lines:
+        lines.append(r"\clearpage")
+        lines.append(rf"\mathbanklecturesection{{参考答案}}")
+        lines.append("")
+        for answer_number, cleaned_answer in handout_answer_lines:
+            lines.append(rf"\noindent\makebox[2.2em][r]{{\textbf{{{answer_number}}}.}} {cleaned_answer}\par")
             lines.append("")
 
     lines.append(r"\end{document}")

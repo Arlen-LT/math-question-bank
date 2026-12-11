@@ -223,6 +223,7 @@ from mathbank.prompts import (
     build_single_ocr_vision_prompt,
     build_ai_solve_prompts,
     build_classification_system_prompt,
+    build_handout_notes_prompts,
     build_import_parse_system_prompt,
     build_latex_error_explanation_prompts,
     build_paper_selection_prompts,
@@ -236,6 +237,7 @@ from mathbank.ocr_illustrations import (
     parse_single_ocr_response,
 )
 from mathbank.ocr_figure_review import review_single_ocr_figures, review_tikz_previews
+from mathbank.handout_notes import handout_note_items, parse_handout_notes_response
 from mathbank.question_types import (
     detect_structured_question_form,
     normalize_ai_question_form,
@@ -5480,6 +5482,74 @@ def paper_reference_exams(db: Session = Depends(get_db)):
     return {"status": "success", "data": list_reference_exams(db)}
 
 
+@app.post("/api/paper/ai-handout-notes")
+def ai_handout_notes(payload: dict, db: Session = Depends(get_db)):
+    """Generate 知识要点 and 方法小结 for the handout template's current lesson."""
+    try:
+        title = str(payload.get("title", "")).strip()
+        subtitle = str(payload.get("subtitle", "")).strip()
+        if not title or len(title) > 200 or len(subtitle) > 200:
+            raise ValueError("讲义标题不能为空，且标题与课程主题均不能超过 200 字。")
+        questions_data = _prepare_paper_export_questions(payload.get("questions", []), db)
+        items = handout_note_items(questions_data)
+        if not items:
+            raise ValueError("卷面中没有可用于提炼讲义要点的题目内容。")
+
+        target_model = (
+            os.getenv("PREFER_SOLVE_MODEL")
+            or os.getenv("PREFER_PARSE_MODEL")
+            or "deepseek-flash"
+        )
+        provider = resolve_text_provider(target_model)
+        if not provider.api_key or not provider.api_base:
+            return JSONResponse(
+                content={
+                    "status": "error",
+                    "message": f"未配置对应的 API 凭据（{provider.provider_label}），无法生成讲义要点。请在工作台右上角设置面板进行配置。",
+                },
+                status_code=400,
+            )
+
+        system_prompt, user_content = build_handout_notes_prompts(title, subtitle, items)
+        model_payload = apply_model_thinking_policy(
+            {
+                "model": provider.model_name,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                "temperature": 0.3,
+            },
+            provider=provider,
+            task="handout_notes",
+        )
+        model_payload = apply_structured_output_policy(model_payload, provider=provider)
+        response = post_chat_completion(
+            provider,
+            model_payload,
+            timeout=AI_REQUEST_TIMEOUT_SECONDS,
+            provider_name=provider.provider_label,
+        )
+        notes = parse_handout_notes_response(response.json())
+        return {
+            "status": "success",
+            "data": {
+                "knowledge": notes["knowledge"],
+                "summary": notes["summary"],
+                "model_label": f"{provider.provider_label} ({provider.model_name})",
+            },
+        }
+    except PaperExportValidationError as exc:
+        return JSONResponse(content={"status": "error", "message": str(exc)}, status_code=400)
+    except ValueError as exc:
+        return JSONResponse(content={"status": "error", "message": str(exc)}, status_code=400)
+    except Exception as exc:
+        return JSONResponse(
+            content={"status": "error", "message": f"生成讲义要点失败: {str(exc)}"},
+            status_code=500,
+        )
+
+
 @app.post("/api/paper/ai-select")
 def ai_select_paper(payload: dict, db: Session = Depends(get_db)):
     """Plan a filtered paper with one screen and at most one full-reading call."""
@@ -7994,11 +8064,12 @@ def export_paper_tex(payload: dict, db: Session = Depends(get_db)):
         paper_type = payload.get("paper_type", "exam")
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
+        handout_notes = payload.get("handout_notes") or None
         questions_input = payload.get("questions", [])
         questions_data = _prepare_paper_export_questions(questions_input, db)
                 
-        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
-        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
+        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
+        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
         
         if paper_type == "exam_19":
             tex_answer_sheet = build_answer_sheet_latex(title, subtitle, questions_data)
@@ -8033,11 +8104,12 @@ def export_paper_bundle(payload: dict, db: Session = Depends(get_db)):
         paper_type = payload.get("paper_type", "exam")
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
+        handout_notes = payload.get("handout_notes") or None
         questions_input = payload.get("questions", [])
         questions_data = _prepare_paper_export_questions(questions_input, db)
                 
-        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
-        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
+        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
+        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
         
         if paper_type == "exam_19":
             tex_answer_sheet = build_answer_sheet_latex(title, subtitle, questions_data)
@@ -8151,13 +8223,14 @@ def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
         include_answers = payload.get("include_answers", False)
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
+        handout_notes = payload.get("handout_notes") or None
         questions_input = payload.get("questions", [])
         questions_data = _prepare_paper_export_questions(questions_input, db)
                 
         if target == "sheet":
             tex_content = build_answer_sheet_latex(title, subtitle, questions_data)
         else:
-            tex_content = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=include_answers, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
+            tex_content = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=include_answers, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
 
         preflight, image_paths = preflight_paper_export(questions_data,
             {"answer_sheet" if target == "sheet" else "paper": tex_content},
@@ -8230,6 +8303,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
         paper_type = payload.get("paper_type", "exam")
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
+        handout_notes = payload.get("handout_notes") or None
         questions_input = payload.get("questions", [])
         as_single_docx = bool(payload.get("as_single_docx", False))
         include_answers = bool(payload.get("include_answers", False))
@@ -8250,6 +8324,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
                 uploads_dir=UPLOAD_DIR,
                 question_types=METADATA_CACHE.get("question_types", []),
                 section_order=payload.get("section_order"),
+                handout_notes=handout_notes,
             )
             suffix = "_含答案与解析" if include_answers else ""
             filename = f"{safe_title}{suffix}.docx"
@@ -8279,6 +8354,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
             uploads_dir=UPLOAD_DIR,
             question_types=METADATA_CACHE.get("question_types", []),
             section_order=payload.get("section_order"),
+            handout_notes=handout_notes,
         )
         ans_docx, ans_diag = build_word_document(
             title,
@@ -8291,6 +8367,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
             uploads_dir=UPLOAD_DIR,
             question_types=METADATA_CACHE.get("question_types", []),
             section_order=payload.get("section_order"),
+            handout_notes=handout_notes,
         )
 
         zip_bytes = create_word_bundle_zip(title, main_docx, ans_docx)

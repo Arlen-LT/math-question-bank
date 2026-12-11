@@ -58,7 +58,7 @@ def create_paper_router(
 
             if not title or len(title) > 200 or len(subtitle) > 200:
                 raise ValueError("试卷标题不能为空，且标题与副标题均不能超过 200 字。")
-            if paper_type not in {"exam", "quiz", "exam_19"}:
+            if paper_type not in {"exam", "quiz", "exam_19", "handout"}:
                 raise ValueError("不支持的试卷模板。")
             if not isinstance(questions_payload, list) or not questions_payload:
                 raise ValueError("试卷中至少需要包含一道题目。")
@@ -99,12 +99,19 @@ def create_paper_router(
             meta["show_secret"] = payload.get("show_secret", True)
             meta["show_notice"] = payload.get("show_notice", True)
             meta["section_order"] = normalize_section_order(payload.get("section_order", meta.get("section_order")))
+            handout_notes = payload.get("handout_notes")
+            if not isinstance(handout_notes, dict):
+                handout_notes = {}
+            meta["handout_notes"] = {
+                "knowledge": str(handout_notes.get("knowledge", "") or "")[:20000],
+                "summary": str(handout_notes.get("summary", "") or "")[:20000],
+            }
             meta.pop("question_overrides", None)
             if question_overrides:
                 meta["question_overrides"] = question_overrides
             if "solution_space_default" in payload:
                 meta["solution_space_default"] = normalize_solution_space_cm(
-                    payload["solution_space_default"], default=0 if paper_type == "exam_19" else 7,
+                    payload["solution_space_default"], default=0 if paper_type in {"exam_19", "handout"} else 7,
                 )
 
             paper = Paper(
@@ -188,8 +195,16 @@ def create_paper_router(
             result = paper.to_dict()
             if "solution_space_default" in stored_meta:
                 result["solution_space_default"] = normalize_solution_space_cm(
-                    stored_meta["solution_space_default"], default=0 if paper.paper_type == "exam_19" else 7,
+                    stored_meta["solution_space_default"], default=0 if paper.paper_type in {"exam_19", "handout"} else 7,
                 )
+            stored_notes = stored_meta.get("handout_notes")
+            if isinstance(stored_notes, dict):
+                result["handout_notes"] = {
+                    "knowledge": str(stored_notes.get("knowledge", "") or "")[:20000],
+                    "summary": str(stored_notes.get("summary", "") or "")[:20000],
+                }
+            else:
+                result["handout_notes"] = {"knowledge": "", "summary": ""}
 
             def saved_overrides(question_id):
                 entry = stored_overrides.get(str(question_id))

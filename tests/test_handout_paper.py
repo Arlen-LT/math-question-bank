@@ -1,0 +1,188 @@
+"""Regression for the 试听讲义 (handout) paper template."""
+
+import io
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from docx import Document
+
+from mathbank.paper_helper import build_latex_document
+from mathbank.question_types import lecture_section_of_type
+from mathbank.word_export_helper import build_word_document
+from mathbank.handout_notes import handout_note_items, parse_handout_notes_response
+from mathbank.prompts import build_handout_notes_prompts
+
+
+def question(qid, kind, score=5):
+    return {
+        "question": {
+            "id": qid,
+            "question_type": kind,
+            "content": f"STEM{qid} 求下式的值。",
+            "answer_markdown": f"ANSWER{qid} 演算结果。",
+        },
+        "score": score,
+    }
+
+
+def test_lecture_section_mapping():
+    assert lecture_section_of_type("detailed_answer") == "example"
+    assert lecture_section_of_type("single_choice") == "basic"
+    assert lecture_section_of_type("multi_choice") == "basic"
+    assert lecture_section_of_type("fill_in_blank") == "basic"
+    assert lecture_section_of_type("proof") == "consolidation"
+    assert lecture_section_of_type("历史题型") == "consolidation"
+
+
+def test_handout_latex_cover_sections_and_answer_key():
+    data = [
+        question(1, "detailed_answer"),
+        question(2, "single_choice"),
+        question(3, "fill_in_blank"),
+        question(4, "proof"),
+    ]
+    tex = build_latex_document(
+        "曹杨校区",
+        "一元二次方程",
+        "handout",
+        data,
+        include_answers=True,
+        question_types=[{"value": "proof", "label": "证明题"}],
+    )
+    assert "试 \\quad 听 \\quad 讲 \\quad 义" in tex
+    for section in ("知识要点", "例题讲解", "方法小结", "基础练习", "巩固练习", "参考答案"):
+        assert tex.count(rf"\mathbanklecturesection{{{section}}}") >= 1
+    # Worked examples keep their solutions inline; practice answers land in the key.
+    assert re.search(r"\\begin\{solution\}\s*ANSWER1", tex)
+    assert "参考答案" in tex
+    assert r"\textbf{2}" in tex
+    assert "ANSWER2" in tex
+    # No per-question answer space is injected into a handout.
+    assert "\\mathbanksolutionspace" in tex
+    assert "\\begin{solution}\nANSWER2" not in tex
+
+
+def test_handout_word_export_uses_lecture_sections():
+    data = [
+        question(1, "detailed_answer"),
+        question(2, "single_choice"),
+        question(3, "fill_in_blank"),
+    ]
+    docx, diagnostics = build_word_document("曹杨校区", "一元二次方程", "handout", data)
+    text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
+    for section in ("知识要点", "例题讲解", "方法小结", "基础练习", "巩固练习"):
+        assert f"【{section}】" in text
+    assert "试  听  讲  义" in text
+    assert diagnostics["failed_formulas"] == 0
+    assert [int(n) for n in re.findall(r"^(\d+)\. STEM", text, re.M)] == [1, 2, 3]
+
+
+def test_frontend_handout_mapping_matches_backend():
+    source = (Path(__file__).resolve().parents[1] / "static/js/paper.js").read_text()
+    start = source.index("    function isWrittenQuestionType(")
+    end = source.index("    function getDifficultyBadge(", start)
+    script = "const window = {systemMetadata: {question_types: []}};\n" + source[start:end]
+    script += """
+const types = ['single_choice','multi_choice','fill_in_blank','detailed_answer','proof','历史题型'];
+const result = {};
+types.forEach(type => { result[type] = handoutSectionKeyForType(type); });
+process.stdout.write(JSON.stringify(result));
+"""
+    completed = subprocess.run(
+        [shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=10
+    )
+    assert completed.returncode == 0, completed.stderr
+    import json
+
+    frontend = json.loads(completed.stdout.strip())
+    for q_type, expected in {
+        "detailed_answer": "example",
+        "single_choice": "basic",
+        "multi_choice": "basic",
+        "fill_in_blank": "basic",
+        "proof": "consolidation",
+        "历史题型": "consolidation",
+    }.items():
+        assert frontend[q_type] == lecture_section_of_type(q_type) == expected
+
+
+def test_handout_notes_parse_and_prompt_build():
+    body = {
+        "choices": [{"finish_reason": "stop", "message": {
+            "content": '{"knowledge": "本节要点：$x^2$。", "summary": "方法：换元法。"}'
+        }}]
+    }
+    notes = parse_handout_notes_response(body)
+    assert notes == {"knowledge": "本节要点：$x^2$。", "summary": "方法：换元法。"}
+
+    items = handout_note_items([question(1, "single_choice"), question(2, "detailed_answer")])
+    assert [item["id"] for item in items] == [1, 2]
+    system_prompt, user_content = build_handout_notes_prompts("曹杨校区", "一元二次方程", items)
+    assert "知识要点" in system_prompt and "一元二次方程" in user_content
+    assert "STEM1" in user_content and "STEM2" in user_content
+
+
+def test_handout_latex_and_word_render_notes():
+    notes = {"knowledge": "本节要点 $x^2$ 与 $\\sqrt{x}$。", "summary": "换元法与配方法。"}
+    data = [question(1, "single_choice")]
+    tex = build_latex_document("曹杨校区", "一元二次方程", "handout", data, handout_notes=notes)
+    assert "本节要点" in tex
+    assert "换元法与配方法" in tex
+    assert "\\mathbanklecturesection{知识要点}\n本节要点" in tex
+    assert "\\mathbanklecturesection{方法小结}\n换元法与配方法" in tex
+
+    docx, _ = build_word_document("曹杨校区", "一元二次方程", "handout", data, handout_notes=notes)
+    text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
+    assert "本节要点" in text and "换元法与配方法" in text
+
+
+def test_handout_notes_endpoint(client, db_session, monkeypatch):
+    import main
+    from mathbank.database import Question
+
+    q = Question(content="STEM $x^2=1$", question_type="single_choice", difficulty="easy")
+    db_session.add(q)
+    db_session.commit()
+
+    class FakeProvider:
+        provider_code = "deepseek"
+        provider_label = "测试"
+        model_name = "deepseek-flash"
+        api_key = "key"
+        api_base = "https://api.deepseek.com"
+        reasoning_effort = None
+
+    seen = []
+
+    class FakeResponse:
+        def json(self):
+            return {
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": '{"knowledge": "AI知识要点", "summary": "AI方法小结"}'},
+                }]
+            }
+
+    def fake_post(provider, payload, **kwargs):
+        seen.append(payload)
+        return FakeResponse()
+
+    monkeypatch.setattr(main, "resolve_text_provider", lambda model: FakeProvider())
+    monkeypatch.setattr(main, "post_chat_completion", fake_post)
+
+    response = client.post(
+        "/api/paper/ai-handout-notes",
+        headers={"X-Local-Token": main.LOCAL_TOKEN},
+        json={
+            "title": "曹杨校区",
+            "subtitle": "一元二次方程",
+            "questions": [{"id": q.id, "score": 5}],
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["knowledge"] == "AI知识要点"
+    assert data["summary"] == "AI方法小结"
+    assert seen

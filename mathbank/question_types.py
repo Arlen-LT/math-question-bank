@@ -6,6 +6,26 @@ import re
 PAPER_TYPE_ORDER = ("single_choice", "multi_choice", "fill_in_blank", "detailed_answer")
 EXAM_19_STARTS = {"single_choice": 1, "multi_choice": 9, "fill_in_blank": 12, "detailed_answer": 15}
 
+# 试听讲义模板：固定五个小节，题目按题型落到“例题讲解/基础练习/巩固练习”。
+# “知识要点”与“方法小结”为手写骨架小节，不自动放置题目。
+LECTURE_SECTION_ORDER = ("knowledge", "example", "summary", "basic", "consolidation")
+LECTURE_SECTION_LABELS = {
+    "knowledge": "知识要点",
+    "example": "例题讲解",
+    "summary": "方法小结",
+    "basic": "基础练习",
+    "consolidation": "巩固练习",
+}
+
+
+def lecture_section_of_type(q_type: str) -> str:
+    """Map one question type onto the lecture handout's content sections."""
+    if q_type == "detailed_answer":
+        return "example"
+    if q_type in ("single_choice", "multi_choice", "fill_in_blank"):
+        return "basic"
+    return "consolidation"
+
 
 def normalize_section_order(value) -> list[str]:
     if not isinstance(value, list):

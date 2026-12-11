@@ -33,7 +33,9 @@ from docx.shared import Cm, Emu, Inches, Pt, RGBColor
 
 from mathbank.runtime_components import find_usable_pandoc
 from mathbank.question_types import (
-    EXAM_19_STARTS, PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type, paper_type_order,
+    EXAM_19_STARTS, LECTURE_SECTION_LABELS, LECTURE_SECTION_ORDER,
+    PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type,
+    lecture_section_of_type, paper_type_order,
 )
 from mathbank.geometry_symbols import normalize_school_math_symbols
 from mathbank.markdown_tables import find_markdown_tables, normalize_table_cell_math
@@ -1328,6 +1330,7 @@ class WordExamBuilder:
         show_notice: bool,
     ) -> None:
         is_exam_style = paper_type in {"exam", "exam_19"}
+        is_handout = paper_type == "handout"
         if show_secret and is_exam_style:
             p = self.doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -1340,7 +1343,8 @@ class WordExamBuilder:
         title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         title_p.paragraph_format.space_before = Pt(2)
         title_p.paragraph_format.space_after = Pt(3)
-        run = title_p.add_run(title or "未命名试卷")
+        display_title = title or ("曹杨校区" if is_handout else "未命名试卷")
+        run = title_p.add_run(display_title)
         _set_run_font(run, 18, bold=True, cjk_font=CJK_TITLE_FONT)
 
         if is_exam_style:
@@ -1350,6 +1354,14 @@ class WordExamBuilder:
             subject_p.paragraph_format.space_after = Pt(4)
             run = subject_p.add_run("数  学")
             _set_run_font(run, 15, bold=True, cjk_font=CJK_TITLE_FONT)
+
+        if is_handout:
+            handout_p = self.doc.add_paragraph()
+            handout_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            handout_p.paragraph_format.space_before = Pt(4)
+            handout_p.paragraph_format.space_after = Pt(4)
+            run = handout_p.add_run("试  听  讲  义")
+            _set_run_font(run, 22, bold=True, cjk_font=CJK_TITLE_FONT)
 
         if subtitle:
             subtitle_p = self.doc.add_paragraph()
@@ -1415,6 +1427,22 @@ class WordExamBuilder:
         p.paragraph_format.space_after = Pt(4)
         run = p.add_run(heading)
         _set_run_font(run, SECTION_FONT_SIZE, bold=True, cjk_font=CJK_BODY_FONT)
+
+    def add_lecture_section_heading(self, label: str) -> None:
+        p = self.doc.add_paragraph()
+        p.paragraph_format.keep_with_next = True
+        p.paragraph_format.space_before = Pt(8)
+        p.paragraph_format.space_after = Pt(4)
+        run = p.add_run(f"【{label}】")
+        _set_run_font(run, 12, bold=True, cjk_font=CJK_BODY_FONT, color=RGBColor(255, 0, 0))
+
+    def add_lecture_note(self, text: str) -> None:
+        if not str(text or "").strip():
+            return
+        p = self.doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(2)
+        p.paragraph_format.space_after = Pt(6)
+        self.add_mixed(p, str(text), BODY_FONT_SIZE)
 
     def _usable_page_width_inches(self) -> float:
         section = self.doc.sections[0]
@@ -2346,6 +2374,7 @@ def build_word_document(
     uploads_dir: str | Path | None = None,
     question_types: list | None = None,
     section_order: list | None = None,
+    handout_notes: dict | None = None,
 ) -> tuple[bytes, dict]:
     """Build an A4 editable DOCX and return bytes plus conversion diagnostics."""
     prepared = [_prepare_question(item, uploads_dir) for item in questions_data]
@@ -2356,6 +2385,11 @@ def build_word_document(
     formula_sources: list[str] = []
     for item in prepared:
         formula_sources.extend((item.stem, item.answer, *item.choices))
+    if paper_type == "handout" and handout_notes:
+        for key in ("knowledge", "summary"):
+            note = str(handout_notes.get(key, "") or "")
+            if note.strip():
+                formula_sources.append(note)
     table_formula_sources: list[str] = []
     for source in formula_sources:
         table_formula_sources.extend(_word_formula_sources(source))
@@ -2389,20 +2423,35 @@ def build_word_document(
     next_number = 1
     section_index = 0
     labels = custom_type_labels(question_types)
-    for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
-        items = grouped.get(q_type, [])
-        if not items:
-            continue
-        ordered_items.extend(items)
-        section_index += 1
-        builder.add_section_heading(q_type, items, paper_type, section_index, labels)
-        current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
-        for item in items:
-            number_by_object[id(item)] = current
-            builder.add_question(item, current)
-            current += 1
-        if paper_type != "exam_19":
-            next_number = current
+    if paper_type == "handout":
+        for section_key in LECTURE_SECTION_ORDER:
+            qtypes = [
+                q_type for q_type in paper_type_order(grouped, paper_type, question_types, section_order)
+                if lecture_section_of_type(q_type) == section_key and grouped.get(q_type)
+            ]
+            builder.add_lecture_section_heading(LECTURE_SECTION_LABELS[section_key])
+            builder.add_lecture_note(str((handout_notes or {}).get(section_key, "") or ""))
+            for q_type in qtypes:
+                for item in grouped[q_type]:
+                    ordered_items.append(item)
+                    number_by_object[id(item)] = next_number
+                    builder.add_question(item, next_number)
+                    next_number += 1
+    else:
+        for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
+            items = grouped.get(q_type, [])
+            if not items:
+                continue
+            ordered_items.extend(items)
+            section_index += 1
+            builder.add_section_heading(q_type, items, paper_type, section_index, labels)
+            current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
+            for item in items:
+                number_by_object[id(item)] = current
+                builder.add_question(item, current)
+                current += 1
+            if paper_type != "exam_19":
+                next_number = current
 
     if include_answers:
         answer_items = prepared if paper_type == "exam_19" else ordered_items

@@ -897,29 +897,32 @@ def _paper_font_size(role: str) -> str:
 
 
 def _handout_cover_lines(paper_title: str, sub_title: str) -> list[str]:
-    """LaTeX cover page matching the supplied 试听讲义 Word template."""
+    """TikZ overlay cover page matching the supplied 试听讲义 Word template."""
     brand = _escape_paper_type_label(paper_title or "曹杨校区")
     topic = _escape_paper_type_label(sub_title) if sub_title else ""
     lines = [
         r"\thispagestyle{empty}",
-        r"\vspace*{3.1cm}",
-        r"\begin{center}",
-        rf"{{\heiti\fontsize{{56bp}}{{64bp}}\selectfont\color[HTML]{{3A3A3A}}{brand}\par}}",
-        r"\vspace{1.0cm}",
-        r"{\heiti\fontsize{48bp}{56bp}\selectfont\color[HTML]{3A3A3A}试 \quad 听 \quad 讲 \quad 义\par}",
+        r"\begin{tikzpicture}[remember picture,overlay,x=1pt,y=-1pt,shift={(current page.north west)}]",
+        r"  \fill[blockorange] (43,133) rectangle (330,493);",
+        r"  \fill[framefill,fill opacity=0.85] (87,215) rectangle (550,398);",
+        r"  \draw[frameline,line width=2pt] (87,215) rectangle (550,398);",
+        rf"  \node[text=titlegray,font=\heiti\bfseries\fontsize{{54}}{{54}}\selectfont] at (319,275) {{{brand}}};",
+        r"  \node[text=titlegray,font=\heiti\bfseries\fontsize{40}{40}\selectfont] at (319,342) {试\hspace{0.6em}听\hspace{0.6em}讲\hspace{0.6em}义};",
     ]
     if topic:
-        lines.append(r"\vspace{0.8cm}")
-        lines.append(rf"{{\heiti\fontsize{{18bp}}{{26bp}}\selectfont\color[HTML]{{3A3A3A}}{topic}\par}}")
+        lines.append(
+            rf"  \node[text=titlegray,font=\heiti\fontsize{{14}}{{18}}\selectfont] at (319,458) {{{topic}}};"
+        )
     lines.extend([
-        r"\vspace{2.4cm}",
-        r"{\heiti\fontsize{16bp}{24bp}\selectfont",
-        r"任课老师：\underline{\hspace{3.4cm}}\\[1.6em]",
-        r"班\hspace{1em}主任：\underline{\hspace{3.4cm}}\\[1.6em]",
-        r"时\hspace{2em}间：\underline{\hspace{3.4cm}}",
-        r"}",
-        r"\end{center}",
-        r"\clearpage",
+        r"  \node[anchor=base west,font=\large] at (180,572) {任课老师：};",
+        r"  \draw[line width=0.6pt] (257,576) -- (415,576);",
+        r"  \node[anchor=base west,font=\large] at (180,632) {班\hspace{0.45em}主\hspace{0.45em}任：};",
+        r"  \draw[line width=0.6pt] (257,636) -- (415,636);",
+        r"  \node[anchor=base west,font=\large] at (180,693) {时\hspace{2.1em}间：};",
+        r"  \draw[line width=0.6pt] (257,697) -- (415,697);",
+        r"  \fill[cornerorange] (525,778) rectangle (583,828);",
+        r"\end{tikzpicture}",
+        r"\null\newpage",
     ])
     return lines
 
@@ -1074,6 +1077,9 @@ def build_latex_document(
     # Markdown images.  `export` makes that key available to \includegraphics.
     lines.append(r"\usepackage[export]{adjustbox}")
     lines.append(r"\examsetup{")
+    if paper_type == "handout":
+        lines.append(r"  page/show-head=false,")
+        lines.append(r"  page/show-foot=false,")
     lines.append(r"  page/size=a4paper,")
     lines.append(rf"  title/title-format={{\rmfamily\bfseries{_paper_font_size('title')}}},")
     lines.append(rf"  title/subject-format={{\rmfamily\mdseries{_paper_font_size('subject')}}},")
@@ -1112,11 +1118,37 @@ def build_latex_document(
     lines.append(r"\everymath{\displaystyle}")
     if paper_type == "handout":
         lines.append(r"\usepackage{xcolor}")
-        lines.append(r"\usepackage{fancyhdr}")
+        lines.append(r"\usepackage{tikz}")
+        lines.append(r"\definecolor{blockorange}{HTML}{F6A07F}")
+        lines.append(r"\definecolor{cornerorange}{HTML}{F7976F}")
+        lines.append(r"\definecolor{framefill}{HTML}{FFF3EF}")
+        lines.append(r"\definecolor{frameline}{HTML}{FBD3C2}")
+        lines.append(r"\definecolor{titlegray}{HTML}{3C3C3C}")
+        lines.append(r"\definecolor{sectionred}{HTML}{C92323}")
+        lines.append(r"\definecolor{rulegray}{HTML}{777777}")
+        lines.append(r"\definecolor{foldblue}{HTML}{17617D}")
+        lines.append(r"\definecolor{foldlight}{HTML}{8DBAC8}")
         lines.append(
             r"\newcommand{\mathbanklecturesection}[1]{\par\vspace{10bp}"
-            r"\noindent{\color{red}\bfseries\fontsize{12bp}{18bp}\selectfont【#1】}"
+            r"\noindent{\color{sectionred}\bfseries\fontsize{12bp}{18bp}\selectfont【#1】}"
             r"\par\vspace{4bp}}"
+        )
+        lines.append(r"\pagestyle{empty}")
+        lines.append(
+            r"\AddToHook{shipout/background}{\ifnum\value{page}>1"
+            r"\begin{tikzpicture}[remember picture,overlay,x=1pt,y=-1pt,"
+            r"shift={(current page.north west)}]"
+            r"\fill[foldblue] (11,10) -- (96,10) -- (11,65) -- cycle;"
+            r"\fill[foldlight] (11,10) -- (78,10) -- (11,48) -- cycle;"
+            r"\fill[white,opacity=0.22] (11,10) -- (56,10) -- (11,34) -- cycle;"
+            r"\draw[sectionred,line width=1.5pt] (102,59) -- (582,59);"
+            r"\draw[sectionred,line width=0.45pt] (102,62) -- (582,62);"
+            r"\draw[rulegray,line width=0.8pt] (102,758) -- (582,758);"
+            r"\node[text=titlegray,font=\heiti\fontsize{10}{12}\selectfont]"
+            r" at (342,782) {G-force 寄语：不积跬步，无以至千里；不积小流，无以成江海。};"
+            r"\node[anchor=base east,text=rulegray,font=\fontsize{9}{11}\selectfont]"
+            r" at (560,782) {第 \thepage 页};"
+            r"\end{tikzpicture}\fi}"
         )
     lines.append("")
     lines.append(f"\\title{{{paper_title}}}")
@@ -1136,14 +1168,6 @@ def build_latex_document(
         lines.append("")
     
     if paper_type == "handout":
-        lines.append(r"\pagestyle{fancy}")
-        lines.append(r"\fancyhf{}")
-        lines.append(r"\renewcommand{\headrulewidth}{0pt}")
-        lines.append(
-            r"\fancyfoot[L]{\fontsize{9bp}{12bp}\selectfont G-force \quad "
-            r"\kaishu 寄语：不积跬步，无以至千里；不积小流，无以成江海。}"
-        )
-        lines.append(r"\fancyfoot[C]{\fontsize{9bp}{12bp}\selectfont 第 \thepage 页}")
         lines.extend(_handout_cover_lines(paper_title, sub_title))
     else:
         lines.append(r"\maketitle")

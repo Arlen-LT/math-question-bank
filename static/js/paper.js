@@ -5155,21 +5155,25 @@
         const brand = (meta.title && meta.title.trim()) ? escapeHtml(meta.title) : '曹杨校区';
         const topic = (meta.subtitle && meta.subtitle.trim()) ? escapeHtml(meta.subtitle) : '';
         return `
-            <div class="handout-cover w-full flex flex-col items-center justify-center text-center" style="min-height: 820px;">
-                <div contenteditable="true" oninput="updatePaperMeta('title', this.innerText)" onblur="saveMetaToStorage()"
-                    title="点击修改机构/校区名" placeholder="+ 点击添加机构/校区名"
-                    class="outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
-                    style="font-size:56px;line-height:1.25;color:#3a3a3a;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;min-width:160px;">${brand}</div>
-                <div class="select-none" style="font-size:48px;line-height:1.25;color:#3a3a3a;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;margin-top:18px;letter-spacing:0.35em;">试 听 讲 义</div>
-                ${topic ? `<div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
-                    title="点击修改课程主题" placeholder="+ 点击添加课程主题"
-                    class="outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
-                    style="font-size:18px;line-height:1.4;color:#3a3a3a;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:16px;min-width:120px;">${topic}</div>` : ''}
-                <div class="select-none" style="font-size:16px;line-height:2.4;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:48px;">
-                    <div>任课老师：<span style="display:inline-block;width:140px;border-bottom:1px solid #111;"></span></div>
-                    <div>班主任：<span style="display:inline-block;width:140px;border-bottom:1px solid #111;"></span></div>
-                    <div>时间：<span style="display:inline-block;width:140px;border-bottom:1px solid #111;"></span></div>
+            <div class="handout-cover relative w-full text-center" style="min-height: 820px;">
+                <div class="pointer-events-none absolute" style="left:4%; top:150px; width:48%; height:370px; background:#F6A07F;"></div>
+                <div class="relative mx-auto" style="margin-top:220px; width:78%; max-width:560px; padding:34px 20px 26px; background:rgba(255,243,239,0.85); border:2px solid #FBD3C2;">
+                    <div contenteditable="true" oninput="updatePaperMeta('title', this.innerText)" onblur="saveMetaToStorage()"
+                        title="点击修改机构/校区名" placeholder="+ 点击添加机构/校区名"
+                        class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
+                        style="font-size:54px;line-height:1.2;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;min-width:140px;">${brand}</div>
+                    <div class="select-none" style="font-size:40px;line-height:1.25;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;margin-top:8px;letter-spacing:0.3em;">试 听 讲 义</div>
+                    ${topic ? `<div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
+                        title="点击修改课程主题" placeholder="+ 点击添加课程主题"
+                        class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
+                        style="font-size:14px;line-height:1.4;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:14px;min-width:120px;">${topic}</div>` : ''}
                 </div>
+                <div class="select-none" style="font-size:16px;line-height:2.3;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:56px;">
+                    <div>任课老师：<span style="display:inline-block;width:150px;border-bottom:1px solid #111;"></span></div>
+                    <div>班主任：<span style="display:inline-block;width:150px;border-bottom:1px solid #111;"></span></div>
+                    <div>时间：<span style="display:inline-block;width:150px;border-bottom:1px solid #111;"></span></div>
+                </div>
+                <div class="pointer-events-none absolute" style="right:3%; bottom:60px; width:58px; height:50px; background:#F7976F;"></div>
             </div>
         `;
     }

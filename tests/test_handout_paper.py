@@ -51,7 +51,7 @@ def test_handout_latex_cover_sections_and_answer_key():
         include_answers=True,
         question_types=[{"value": "proof", "label": "证明题"}],
     )
-    assert "试 \\quad 听 \\quad 讲 \\quad 义" in tex
+    assert "试\\hspace{0.6em}听\\hspace{0.6em}讲\\hspace{0.6em}义" in tex
     for section in ("知识要点", "例题讲解", "方法小结", "基础练习", "巩固练习", "参考答案"):
         assert tex.count(rf"\mathbanklecturesection{{{section}}}") >= 1
     # Worked examples keep their solutions inline; practice answers land in the key.

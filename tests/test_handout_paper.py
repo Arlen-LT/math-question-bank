@@ -108,6 +108,34 @@ process.stdout.write(JSON.stringify(result));
         assert frontend[q_type] == lecture_section_of_type(q_type) == expected
 
 
+def test_frontend_measured_page_footer_uses_paper_meta_without_throw():
+    source = (Path(__file__).resolve().parents[1] / "static/js/paper.js").read_text()
+    start = source.index("    function updateMeasuredA4Page(")
+    end = source.index("    function getA4PageHeightLimits(", start)
+    footer_start = source.index("    function getPaperPageFooterText(")
+    footer_end = source.index("    function getHandoutNotes(", footer_start)
+    script = (
+        "const window = {PaperStore: {meta: {paper_type: 'handout'}}};\n"
+        + source[footer_start:footer_end]
+        + source[start:end]
+    )
+    script += """
+const footer = {textContent: ''};
+const page = {
+    classList: {toggle: () => {}},
+    dataset: {},
+    querySelector: selector => selector === '.paper-page-footer' ? footer : null,
+    insertBefore: () => {},
+};
+updateMeasuredA4Page(page, 1, 2, 100, [{height: 10, bottomLeading: 0}]);
+if (!footer.textContent.includes('G-force')) throw new Error('footer text: ' + footer.textContent);
+"""
+    completed = subprocess.run(
+        [shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=10
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_handout_notes_parse_and_prompt_build():
     body = {
         "choices": [{"finish_reason": "stop", "message": {

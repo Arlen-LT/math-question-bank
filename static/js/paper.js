@@ -2808,7 +2808,8 @@
         } else if (!isExpanded && notice) {
             notice.remove();
         }
-        page.querySelector('.paper-page-footer').textContent = getPaperPageFooterText(meta, pageIndex, totalPages);
+        const paperMeta = (window.PaperStore && window.PaperStore.meta) || {};
+        page.querySelector('.paper-page-footer').textContent = getPaperPageFooterText(paperMeta, pageIndex, totalPages);
     }
 
     function getA4PageHeightLimits(firstPage, firstContent, firstFooter) {
@@ -5154,26 +5155,33 @@
     function renderHandoutCover(meta) {
         const brand = (meta.title && meta.title.trim()) ? escapeHtml(meta.title) : '曹杨校区';
         const topic = (meta.subtitle && meta.subtitle.trim()) ? escapeHtml(meta.subtitle) : '';
+        const pctX = value => ((value / 595.28) * 100).toFixed(3) + '%';
+        const pctY = value => ((value / 841.89) * 100).toFixed(3) + '%';
+        const height = A4_PAGE.height - 96;
         return `
-            <div class="handout-cover relative w-full text-center" style="min-height: 820px;">
-                <div class="pointer-events-none absolute" style="left:4%; top:150px; width:48%; height:370px; background:#F6A07F;"></div>
-                <div class="relative mx-auto" style="margin-top:220px; width:78%; max-width:560px; padding:34px 20px 26px; background:rgba(255,243,239,0.85); border:2px solid #FBD3C2;">
+            <div class="handout-cover relative" style="width:100%;height:${height}px;overflow:hidden;">
+                <div class="pointer-events-none absolute" style="left:${pctX(43)}; top:${pctY(133)}; width:${pctX(330 - 43)}; height:${pctY(493 - 133)}; background:#F6A07F;"></div>
+                <div class="pointer-events-none absolute" style="left:${pctX(87)}; top:${pctY(215)}; width:${pctX(550 - 87)}; height:${pctY(398 - 215)}; background:rgba(255,243,239,0.85); border:2.4px solid #FBD3C2;"></div>
+                <div class="absolute text-center" style="left:${pctX(319)}; top:${pctY(275)}; transform:translate(-50%,-50%); max-width:${pctX(550 - 87 - 40)};">
                     <div contenteditable="true" oninput="updatePaperMeta('title', this.innerText)" onblur="saveMetaToStorage()"
                         title="点击修改机构/校区名" placeholder="+ 点击添加机构/校区名"
                         class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
-                        style="font-size:54px;line-height:1.2;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;min-width:140px;">${brand}</div>
-                    <div class="select-none" style="font-size:40px;line-height:1.25;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;margin-top:8px;letter-spacing:0.3em;">试 听 讲 义</div>
-                    ${topic ? `<div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
+                        style="font-size:72px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;white-space:nowrap;">${brand}</div>
+                </div>
+                <div class="absolute text-center select-none" style="left:${pctX(319)}; top:${pctY(342)}; transform:translate(-50%,-50%); white-space:nowrap; font-size:53px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;">试&nbsp;听&nbsp;讲&nbsp;义</div>
+                ${topic ? `<div class="absolute text-center" style="left:${pctX(319)}; top:${pctY(458)}; transform:translate(-50%,-50%);">
+                    <div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
                         title="点击修改课程主题" placeholder="+ 点击添加课程主题"
                         class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
-                        style="font-size:14px;line-height:1.4;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:14px;min-width:120px;">${topic}</div>` : ''}
-                </div>
-                <div class="select-none" style="font-size:16px;line-height:2.3;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;margin-top:56px;">
-                    <div>任课老师：<span style="display:inline-block;width:150px;border-bottom:1px solid #111;"></span></div>
-                    <div>班主任：<span style="display:inline-block;width:150px;border-bottom:1px solid #111;"></span></div>
-                    <div>时间：<span style="display:inline-block;width:150px;border-bottom:1px solid #111;"></span></div>
-                </div>
-                <div class="pointer-events-none absolute" style="right:3%; bottom:60px; width:58px; height:50px; background:#F7976F;"></div>
+                        style="font-size:19px;line-height:1.3;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;white-space:nowrap;">${topic}</div>
+                </div>` : ''}
+                <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(572)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">任课老师：</div>
+                <div class="pointer-events-none absolute" style="left:${pctX(257)}; top:${pctY(576)}; width:${pctX(415 - 257)}; height:1px; background:#111;"></div>
+                <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(632)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">班&nbsp;主&nbsp;任：</div>
+                <div class="pointer-events-none absolute" style="left:${pctX(257)}; top:${pctY(636)}; width:${pctX(415 - 257)}; height:1px; background:#111;"></div>
+                <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(693)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">时&nbsp;间：</div>
+                <div class="pointer-events-none absolute" style="left:${pctX(257)}; top:${pctY(697)}; width:${pctX(415 - 257)}; height:1px; background:#111;"></div>
+                <div class="pointer-events-none absolute" style="left:${pctX(525)}; top:${pctY(778)}; width:${pctX(583 - 525)}; height:${pctY(828 - 778)}; background:#F7976F;"></div>
             </div>
         `;
     }

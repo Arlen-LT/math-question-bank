@@ -3166,7 +3166,7 @@
                 const itemQType = isHandout ? (item.qType || 'detailed_answer') : qType;
                 const itemWritten = isWrittenQuestionType(itemQType);
                 const itemIsChoice = itemQType === 'single_choice' || itemQType === 'multi_choice';
-                const itemSafeType = isHandout ? escapeHtml(itemQType) : safeType;
+                const itemSafeType = safeType;
                 const rawContent = q?.content ?? '';
                 const figAlign = getQuestionFigAlign(q);
                 const figSize = getQuestionFigSize(q);
@@ -3299,7 +3299,7 @@
                     ? `<span class="paper-written-points">（${Number(item.score)}&nbsp;分）</span>` : '';
                 const itemHtml = `
                     <div class="paper-q-item group relative text-[13px] leading-normal font-serif p-2 rounded-xl border border-transparent hover:border-brand-200 hover:bg-brand-50/30 transition-colors duration-200 cursor-grab active:cursor-grabbing mb-2"
-                        draggable="${isHandout ? 'false' : 'true'}"
+                        draggable="true"
                         data-qid="${q ? q.id : ''}"
                         data-qtype="${itemSafeType}"
                         data-sub-index="${subIdx}"
@@ -3317,14 +3317,12 @@
                                 aria-keyshortcuts="Enter Backspace" onkeydown="window.editPaperSolutionLines(event, ${q.id})"
                                 onclick="this.focus({preventScroll: true})">${solutionLines === null ? '留白行数' : `留白 ${solutionLines} 行`}</button>` : ''}
                             <span class="toolbar-label font-medium mr-0.5"><i class="fa-solid fa-grip-vertical"></i> 按住拖拽排序</span>
-                            ${isHandout ? '' : `
                             <button type="button" data-paper-move="up" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'up', this)" ${subIdx === 0 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="上移第 ${globalQIndex} 题" title="上移">
                                 <i class="fa-solid fa-chevron-up"></i>
                             </button>
                             <button type="button" data-paper-move="down" onclick="event.stopPropagation(); window.movePaperQuestionWithinType(this.closest('[data-qtype]').dataset.qtype, ${subIdx}, 'down', this)" ${subIdx === items.length - 1 ? 'disabled' : ''} class="toolbar-btn p-0.5 disabled:opacity-30" aria-label="下移第 ${globalQIndex} 题" title="下移">
                                 <i class="fa-solid fa-chevron-down"></i>
                             </button>
-                            `}
                             <button onclick="event.stopPropagation(); window.removeFromCart(${q ? q.id : 0})" class="toolbar-btn p-0.5 hover:text-rose-500" title="移出试卷">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
@@ -3409,7 +3407,7 @@
         const itemsOfType = [];
         cart.forEach((item) => {
             const q = window.PaperStore.questionsMap[item.id];
-            const t = q ? q.question_type : 'single_choice';
+            const t = getPaperReorderGroupKey(q);
             if (t === qType) {
                 itemsOfType.push(item);
             }
@@ -3426,7 +3424,7 @@
         let subIdx = 0;
         cart.forEach((item, idx) => {
             const q = window.PaperStore.questionsMap[item.id];
-            const t = q ? q.question_type : 'single_choice';
+            const t = getPaperReorderGroupKey(q);
             if (t === qType) {
                 newCart[idx] = itemsOfType[subIdx];
                 subIdx++;
@@ -3479,7 +3477,7 @@
     function getPaperDragTargetPosition(cart, questionsMap, qType, sourceId, targetId, placeAfter) {
         const items = cart.filter(item => {
             const question = questionsMap[item.id];
-            return question && question.question_type === qType;
+            return question && getPaperReorderGroupKey(question) === qType;
         });
         const fromIndex = items.findIndex(item => item.id === sourceId);
         const targetIndex = items.findIndex(item => item.id === targetId);
@@ -3491,6 +3489,8 @@
     window.onPaperCanvasDragStart = function (e, qid, subIndex, qType) {
         const card = e.currentTarget.closest('.paper-q-item');
         if (!card) return;
+        const sourceQuestion = window.PaperStore.questionsMap[qid];
+        qType = getPaperReorderGroupKey(sourceQuestion || { question_type: qType });
 
         draggedItemData = { 
             qid: parseInt(qid, 10),
@@ -3507,7 +3507,9 @@
             dragPlaceholder = document.createElement('div');
             dragPlaceholder.className = 'paper-drag-placeholder border-2 border-dashed border-brand-500 bg-brand-50/70 rounded-xl my-2 flex items-center justify-center text-xs font-semibold text-brand-600 shadow-inner transition-all duration-200 select-none';
             dragPlaceholder.style.height = `${Math.max(48, card.offsetHeight - 8)}px`;
-            dragPlaceholder.innerHTML = '<span class="flex items-center space-x-1.5"><i class="fa-solid fa-arrow-down-long text-brand-500 animate-bounce"></i> <span>释放在同题型内插入试题</span></span>';
+            const dragHint = (window.PaperStore.meta && window.PaperStore.meta.paper_type === 'handout')
+                ? '释放在同小节内插入试题' : '释放在同题型内插入试题';
+            dragPlaceholder.innerHTML = '<span class="flex items-center space-x-1.5"><i class="fa-solid fa-arrow-down-long text-brand-500 animate-bounce"></i> <span>' + dragHint + '</span></span>';
             // The placeholder is a sibling of the card, so its drop does not
             // bubble through the card's inline handlers.
             dragPlaceholder.addEventListener('dragover', event => {
@@ -5150,6 +5152,15 @@
         if (type === 'detailed_answer') return 'example';
         if (['single_choice', 'multi_choice', 'fill_in_blank'].includes(type)) return 'basic';
         return 'consolidation';
+    }
+
+    function getPaperReorderGroupKey(question) {
+        const type = question ? (question.question_type || 'single_choice') : 'single_choice';
+        const meta = window.PaperStore && window.PaperStore.meta;
+        if (meta && meta.paper_type === 'handout') {
+            return handoutSectionKeyForType(type);
+        }
+        return type;
     }
 
     function renderHandoutCover(meta) {

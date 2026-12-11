@@ -136,6 +136,38 @@ if (!footer.textContent.includes('G-force')) throw new Error('footer text: ' + f
     assert completed.returncode == 0, completed.stderr
 
 
+def test_frontend_handout_reorders_within_lecture_sections():
+    import json
+
+    source = (Path(__file__).resolve().parents[1] / "static/js/paper.js").read_text()
+    helpers_start = source.index("    function isWrittenQuestionType(")
+    helpers_end = source.index("    function getDifficultyBadge(", helpers_start)
+    reorder_start = source.index("    function reorderItemsWithinType(")
+    reorder_end = source.index("    // Move Question Order within same question type", reorder_start)
+    script = (
+        "const window = {systemMetadata: {question_types: []}, PaperStore: {meta: {paper_type: 'handout'}, "
+        "questionsMap: {1: {question_type: 'detailed_answer'}, 2: {question_type: 'single_choice'}, "
+        "3: {question_type: 'fill_in_blank'}, 4: {question_type: 'proof'}}}};\n"
+        + source[helpers_start:helpers_end]
+        + source[reorder_start:reorder_end]
+    )
+    script += """
+const cart = [{id: 1}, {id: 2}, {id: 3}, {id: 4}];
+const moved = reorderItemsWithinType(cart, 'basic', 0, 1).map(item => item.id);
+const outside = reorderItemsWithinType(cart, 'example', 0, 1).map(item => item.id);
+process.stdout.write(JSON.stringify({moved, outside}));
+"""
+    completed = subprocess.run(
+        [shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=10
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip())
+    # single_choice(2) and fill_in_blank(3) share 基础练习 and swap inside it.
+    assert result["moved"] == [1, 3, 2, 4]
+    # 例题讲解 only contains detailed_answer(1); nothing else can move into it.
+    assert result["outside"] == [1, 2, 3, 4]
+
+
 def test_handout_notes_parse_and_prompt_build():
     body = {
         "choices": [{"finish_reason": "stop", "message": {

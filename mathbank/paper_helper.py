@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from mathbank.database import Question, Paper, PaperQuestion, QuestionCurriculum
 from mathbank.paths import TEMPLATES_DIR
 from mathbank.question_types import (
-    EXAM_19_STARTS, LECTURE_SECTION_LABELS, LECTURE_SECTION_ORDER,
+    EXAM_19_STARTS, LECTURE_QUESTION_SECTIONS, LECTURE_SECTION_LABELS, LECTURE_SECTION_ORDER,
     PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type,
     lecture_section_of_type, paper_type_order,
 )
@@ -1206,7 +1206,8 @@ def build_latex_document(
         
     labels = custom_type_labels(question_types)
     question_number = 1
-    handout_answer_lines: list[tuple[int, str]] = []
+    handout_answer_lines: list[tuple[str, int, str]] = []
+    handout_section_number = 0
 
     if paper_type == "handout":
         placements = handout_placements or {}
@@ -1215,7 +1216,7 @@ def build_latex_document(
             question = item.get("question", {})
             question_id = question.get("id")
             override = placements.get(str(question_id)) if question_id is not None else None
-            if override in LECTURE_SECTION_LABELS:
+            if override in LECTURE_QUESTION_SECTIONS:
                 return override
             return lecture_section_of_type(
                 question.get("question_type", "single_choice")
@@ -1241,15 +1242,21 @@ def build_latex_document(
         if is_handout_record:
             lines.append(rf"\mathbanklecturesection{{{record['label']}}}")
             items = record["items"]
+            handout_section_number = 0
+            if section_key in LECTURE_QUESTION_SECTIONS and items:
+                lines.append(
+                    r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {1}"
+                    r"\ExplSyntaxOff"
+                )
             if section_key in {"knowledge", "summary"}:
                 note = str((handout_notes or {}).get(section_key, "") or "").strip()
                 if note:
                     lines.append(clean_content_for_latex(note))
-                else:
+                elif not items:
                     lines.append(r"\mathbanksolutionspace{3.2cm}")
                 lines.append("")
-                continue
-            lines.append("")
+            else:
+                lines.append("")
         else:
             q_type = record["q_type"]
             items = grouped[q_type]
@@ -1293,6 +1300,7 @@ def build_latex_document(
             if is_handout_record:
                 q_type = q.get("question_type", "single_choice")
                 written_type = is_written_question_type(q_type)
+                handout_section_number += 1
             raw_content = q.get("content", "")
             q_score = item.get("score", 5)
             content_tikz_assets = q.get("content_tikz_assets", [])
@@ -1523,10 +1531,7 @@ def build_latex_document(
             if not measure_question_body:
                 lines.append(f"\\end{{{env_name}}}")
 
-            emit_solution = (
-                (paper_type == "handout" and section_key == "example")
-                or (paper_type != "handout" and include_answers)
-            )
+            emit_solution = paper_type != "handout" and include_answers
             ans_text = q.get("answer_markdown", "").strip()
             if ans_text:
                 answer_assets = q.get("answer_tikz_assets", [])
@@ -1536,8 +1541,8 @@ def build_latex_document(
                     ans_text,
                     tikz_sources=_inline_tikz_sources(ans_text, answer_assets, ""),
                 )
-                if paper_type == "handout" and section_key != "example" and include_answers:
-                    handout_answer_lines.append((question_number, cleaned_answer))
+                if paper_type == "handout" and include_answers:
+                    handout_answer_lines.append((section_key, handout_section_number, cleaned_answer))
                 if emit_solution:
                     lines.append("% MathBank-Field: answer_markdown")
                     if question_id is not None:
@@ -1555,7 +1560,15 @@ def build_latex_document(
         lines.append(r"\clearpage")
         lines.append(rf"\mathbanklecturesection{{参考答案}}")
         lines.append("")
-        for answer_number, cleaned_answer in handout_answer_lines:
+        last_answer_section = None
+        for answer_section, answer_number, cleaned_answer in handout_answer_lines:
+            if answer_section != last_answer_section:
+                lines.append(
+                    rf"\noindent{{\color{{sectionred}}\bfseries "
+                    rf"{LECTURE_SECTION_LABELS[answer_section]}\par}}"
+                )
+                lines.append("")
+                last_answer_section = answer_section
             lines.append(rf"\noindent\makebox[2.2em][r]{{\textbf{{{answer_number}}}.}} {cleaned_answer}\par")
             lines.append("")
 

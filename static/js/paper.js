@@ -2358,13 +2358,6 @@
                 }
             } catch (e) { }
         }
-        if (sheet && meta.paper_type === 'handout' && typeof window.renderReadOnlyQuestionAnswer === 'function') {
-            sheet.querySelectorAll('[data-handout-answer-qid]').forEach(node => {
-                const questionId = parseInt(node.dataset.handoutAnswerQid, 10);
-                const question = window.PaperStore.questionsMap[questionId];
-                if (question) window.renderReadOnlyQuestionAnswer(node, question);
-            });
-        }
         layoutPaperStemParagraphs(sheet);
         initializeAutoFigureSizing(sheet);
         if (sheet && !cartIncomplete) {
@@ -3066,14 +3059,18 @@
                 label: section.label,
                 items: []
             }));
-            let number = 1;
+            const buckets = new Map(sections.map(section => [section.type, []]));
             for (const item of cart) {
                 const question = getQuestion(item);
                 if (!question?.content?.trim()) continue;
                 const type = question.question_type || 'single_choice';
-                const section = sections.find(entry => entry.type === getHandoutPlacementKey(question));
-                section.items.push({...item, questionNumber: number++, qType: type});
+                buckets.get(getHandoutPlacementKey(question)).push({...item, qType: type});
             }
+            sections.forEach(section => {
+                section.items = buckets.get(section.type).map((item, index) => ({
+                    ...item, questionNumber: index + 1
+                }));
+            });
             return sections;
         }
         const grouped = new Map();
@@ -3164,8 +3161,8 @@
                             <button type="button" data-section-move="down" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'down')" ${sectionIndex === sections.length - 1 ? 'disabled' : ''}
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="下移${typeLabel}大题" title="下移整个大题">↓ 下移</button>
                         </div>`}
-                        ${isHandout && items.length === 0 ? renderHandoutNoteBlock(qType) : ''}
                     </div>
+                    ${isHandout && items.length === 0 ? renderHandoutNoteBlock(qType) : ''}
                 `
             });
 
@@ -3342,7 +3339,6 @@
                             <div class="paper-question-content min-w-0 flex-1">
                                 ${stemLine}
                                 ${solutionBlankHtml}
-                                ${isHandout && qType === 'example' ? `<div class="handout-example-answer paper-answer-render-box rounded-xl border border-brand-100 bg-brand-50/40 px-3 py-2 mt-2 text-sm leading-relaxed overflow-x-auto" data-handout-answer-qid="${q ? q.id : 0}"></div>` : ''}
                             </div>
                         </div>
                     </div>
@@ -3596,6 +3592,16 @@
     window.onPaperCanvasDragOver = function (e) {
         e.preventDefault();
         if (!draggedItemData || !dragPlaceholder) return;
+
+        const scrollContainer = document.getElementById('a4PaperPreviewSheet');
+        if (scrollContainer) {
+            const containerRect = scrollContainer.getBoundingClientRect();
+            if (e.clientY < containerRect.top + 70) {
+                scrollContainer.scrollTop = Math.max(0, scrollContainer.scrollTop - 18);
+            } else if (e.clientY > containerRect.bottom - 70) {
+                scrollContainer.scrollTop += 18;
+            }
+        }
 
         const isHandout = (window.PaperStore.meta && window.PaperStore.meta.paper_type) === 'handout';
         if (isHandout && dragPlaceholder.contains(e.target)) return;
@@ -4000,9 +4006,9 @@
         const sections = getNumberedPaperSections(cart, meta, item => questionsMap[item.id]);
         if (!sections.length) return false;
         output.innerHTML = `<header><h1>${escapeHtml(title)}</h1><p>答案与解析</p></header>`;
-        for (const { type, items } of sections) {
+        for (const { type, label, items } of sections) {
             const section = document.createElement('section');
-            section.innerHTML = `<h2>${escapeHtml(getQuestionTypeCn(type))}</h2>`;
+            section.innerHTML = `<h2>${escapeHtml(label || getQuestionTypeCn(type))}</h2>`;
             output.append(section);
             for (const { id, questionNumber } of items) {
                 const entry = document.createElement('div');

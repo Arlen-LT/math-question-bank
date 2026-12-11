@@ -33,7 +33,7 @@ from docx.shared import Cm, Emu, Inches, Pt, RGBColor
 
 from mathbank.runtime_components import find_usable_pandoc
 from mathbank.question_types import (
-    EXAM_19_STARTS, LECTURE_SECTION_LABELS, LECTURE_SECTION_ORDER,
+    EXAM_19_STARTS, LECTURE_QUESTION_SECTIONS, LECTURE_SECTION_LABELS, LECTURE_SECTION_ORDER,
     PAPER_TYPE_ORDER, custom_type_labels, is_written_question_type,
     lecture_section_of_type, paper_type_order,
 )
@@ -2433,7 +2433,7 @@ def build_word_document(
                 question = item.question
                 question_id = question.get("id")
                 override = placements.get(str(question_id)) if question_id is not None else None
-                target = override if override in LECTURE_SECTION_LABELS else lecture_section_of_type(
+                target = override if override in LECTURE_QUESTION_SECTIONS else lecture_section_of_type(
                     question.get("question_type", "single_choice")
                 )
                 if target == section_key:

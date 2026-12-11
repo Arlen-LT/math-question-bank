@@ -54,14 +54,16 @@ def test_handout_latex_cover_sections_and_answer_key():
     assert "试\\hspace{0.6em}听\\hspace{0.6em}讲\\hspace{0.6em}义" in tex
     for section in ("知识要点", "例题讲解", "方法小结", "基础练习", "巩固练习", "参考答案"):
         assert tex.count(rf"\mathbanklecturesection{{{section}}}") >= 1
-    # Worked examples keep their solutions inline; practice answers land in the key.
-    assert re.search(r"\\begin\{solution\}\s*ANSWER1", tex)
+    # 例题讲解不内嵌解析；含答案时全部题目进入文末参考答案。
+    assert "\\begin{solution}" not in tex
     assert "参考答案" in tex
+    assert r"\textbf{1}" in tex and "ANSWER1" in tex
     assert r"\textbf{2}" in tex
     assert "ANSWER2" in tex
+    # 每个可放题的小节独立从 1 重新编号。
+    assert tex.count(r"\int_gset:Nn \g__examzh_question_index_int {1}") == 3
     # No per-question answer space is injected into a handout.
     assert "\\mathbanksolutionspace" in tex
-    assert "\\begin{solution}\nANSWER2" not in tex
 
 
 def test_handout_word_export_uses_lecture_sections():
@@ -166,6 +168,46 @@ process.stdout.write(JSON.stringify({moved, outside}));
     assert result["moved"] == [1, 3, 2, 4]
     # 例题讲解 only contains detailed_answer(1); nothing else can move into it.
     assert result["outside"] == [1, 2, 3, 4]
+
+
+def test_frontend_handout_numbers_restart_per_section():
+    import json
+
+    source = (Path(__file__).resolve().parents[1] / "static/js/paper.js").read_text()
+    helpers_start = source.index("    function isWrittenQuestionType(")
+    helpers_end = source.index("    function getDifficultyBadge(", helpers_start)
+    sections_start = source.index("    function getNumberedPaperSections(")
+    sections_end = source.index("    function generateA4PaperPagesHtml(", sections_start)
+    script = (
+        "const window = {systemMetadata: {question_types: []}, "
+        "PaperStore: {meta: {paper_type: 'handout', handout_placements: {}}}};\n"
+        + source[helpers_start:helpers_end]
+        + source[sections_start:sections_end]
+    )
+    script += """
+const questions = {
+    1: {content: 'a', question_type: 'detailed_answer'},
+    2: {content: 'b', question_type: 'single_choice'},
+    3: {content: 'c', question_type: 'fill_in_blank'},
+    4: {content: 'd', question_type: 'proof'}
+};
+const cart = [{id: 1}, {id: 2}, {id: 3}, {id: 4}];
+const result = getNumberedPaperSections(cart, {paper_type: 'handout'}, item => questions[item.id])
+    .map(section => ({type: section.type, numbers: section.items.map(item => item.questionNumber)}));
+process.stdout.write(JSON.stringify(result));
+"""
+    completed = subprocess.run(
+        [shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=10
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout.strip())
+    assert result == [
+        {"type": "knowledge", "numbers": []},
+        {"type": "example", "numbers": [1]},
+        {"type": "summary", "numbers": []},
+        {"type": "basic", "numbers": [1, 2]},
+        {"type": "consolidation", "numbers": [1]},
+    ]
 
 
 def test_handout_notes_parse_and_prompt_build():

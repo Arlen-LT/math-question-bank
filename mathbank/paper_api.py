@@ -12,7 +12,7 @@ from mathbank.database import FIGURE_SIZE_VALUES, Paper, PaperQuestion, Question
 from mathbank.paper_layout import normalize_solution_space_cm, paper_question_overrides
 from mathbank.question_ordering import sequence_mapping
 from mathbank.question_references import export_reference_text, reference_payloads
-from mathbank.question_types import normalize_section_order
+from mathbank.question_types import LECTURE_QUESTION_SECTIONS, normalize_section_order
 
 
 def create_paper_router(
@@ -112,7 +112,7 @@ def create_paper_router(
             meta["handout_placements"] = {
                 str(key): str(value)[:50]
                 for key, value in handout_placements.items()
-                if str(value)[:50] in {"example", "basic", "consolidation"}
+                if str(value)[:50] in LECTURE_QUESTION_SECTIONS
             }
             meta.pop("question_overrides", None)
             if question_overrides:
@@ -218,7 +218,7 @@ def create_paper_router(
                 result["handout_placements"] = {
                     str(key): str(value)[:50]
                     for key, value in stored_placements.items()
-                    if str(value)[:50] in {"example", "basic", "consolidation"}
+                    if str(value)[:50] in LECTURE_QUESTION_SECTIONS
                 }
             else:
                 result["handout_placements"] = {}

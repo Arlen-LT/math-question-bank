@@ -16,6 +16,7 @@ LECTURE_SECTION_LABELS = {
     "basic": "基础练习",
     "consolidation": "巩固练习",
 }
+LECTURE_QUESTION_SECTIONS = ("example", "basic", "consolidation")
 
 
 def lecture_section_of_type(q_type: str) -> str:

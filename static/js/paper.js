@@ -3162,7 +3162,11 @@
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="下移${typeLabel}大题" title="下移整个大题">↓ 下移</button>
                         </div>`}
                     </div>
-                    ${isHandout && items.length === 0 ? renderHandoutNoteBlock(qType) : ''}
+                    ${isHandout && items.length === 0
+                        ? ((qType === 'knowledge' || qType === 'summary')
+                            ? renderHandoutNoteBlock(qType)
+                            : `<div class="handout-empty-section text-xs text-slate-400 border border-dashed border-slate-300 rounded-lg px-3 py-5 mt-1 mb-2 select-none" data-handout-section="${safeType}">将其他小节的题目拖到本节</div>`)
+                        : ''}
                 `
             });
 
@@ -3354,7 +3358,7 @@
         });
 
         const initialContent = blocks.map((block, index) => `
-            <div class="paper-page-block flow-root" data-paper-block-index="${index}" data-paper-block-type="${block.type}" data-paper-block-qtype="${escapeHtml(block.qType || '')}">
+            <div class="paper-page-block flow-root" data-paper-block-index="${index}" data-paper-block-type="${block.type}" data-paper-block-qtype="${escapeHtml(block.qType || '')}" ${block.type === 'section_title' ? 'ondragover="onPaperCanvasDragOver(event)" ondrop="onPaperCanvasDrop(event)"' : ''}>
                 ${block.html}
             </div>
         `).join('');
@@ -3565,7 +3569,7 @@
             dragPlaceholder.className = 'paper-drag-placeholder border-2 border-dashed border-brand-500 bg-brand-50/70 rounded-xl my-2 flex items-center justify-center text-xs font-semibold text-brand-600 shadow-inner transition-all duration-200 select-none';
             dragPlaceholder.style.height = `${Math.max(48, card.offsetHeight - 8)}px`;
             const dragHint = (window.PaperStore.meta && window.PaperStore.meta.paper_type === 'handout')
-                ? '释放在同小节内插入试题' : '释放在同题型内插入试题';
+                ? '释放在此小节插入试题（可跨小节）' : '释放在同题型内插入试题';
             dragPlaceholder.innerHTML = '<span class="flex items-center space-x-1.5"><i class="fa-solid fa-arrow-down-long text-brand-500 animate-bounce"></i> <span>' + dragHint + '</span></span>';
             // The placeholder is a sibling of the card, so its drop does not
             // bubble through the card's inline handlers.
@@ -3609,12 +3613,9 @@
         const targetCard = e.target.closest('.paper-q-item');
         const targetSection = e.target.closest('.paper-sec-block');
         if (isHandout) {
-            if (!targetCard && !targetSection) {
-                resetPaperDragTarget();
-                e.dataTransfer.dropEffect = 'none';
-                return;
-            }
             let sectionKey = null;
+            let sectionAnchor = null;
+            let sectionAppend = null;
             if (targetCard) {
                 if (targetCard === draggedItemData.element) {
                     resetPaperDragTarget();
@@ -3622,8 +3623,15 @@
                     return;
                 }
                 sectionKey = targetCard.dataset.qtype;
-            } else {
+            } else if (targetSection) {
                 sectionKey = targetSection.dataset.qtype;
+                sectionAnchor = targetSection;
+            } else {
+                const sectionBlock = e.target.closest('.paper-page-block[data-paper-block-type="section_title"]');
+                if (sectionBlock) {
+                    sectionKey = sectionBlock.dataset.paperBlockQtype;
+                    sectionAppend = sectionBlock;
+                }
             }
             if (!['example', 'basic', 'consolidation'].includes(sectionKey)) {
                 e.dataTransfer.dropEffect = 'none';
@@ -3649,8 +3657,12 @@
                 }
             } else {
                 draggedItemData.target = { kind: 'section', section: sectionKey };
-                if (targetSection.nextElementSibling !== dragPlaceholder) {
-                    targetSection.parentNode.insertBefore(dragPlaceholder, targetSection.nextElementSibling);
+                if (sectionAnchor) {
+                    if (sectionAnchor.nextElementSibling !== dragPlaceholder) {
+                        sectionAnchor.parentNode.insertBefore(dragPlaceholder, sectionAnchor.nextElementSibling);
+                    }
+                } else if (sectionAppend && sectionAppend.lastElementChild !== dragPlaceholder) {
+                    sectionAppend.appendChild(dragPlaceholder);
                 }
             }
             return;
@@ -3747,12 +3759,13 @@
         const drag = draggedItemData;
         const targetCard = e.target.closest('.paper-q-item');
         const targetSection = e.target.closest('.paper-sec-block');
+        const targetSectionBlock = e.target.closest('.paper-page-block[data-paper-block-type="section_title"]');
         const onPlaceholder = dragPlaceholder && dragPlaceholder.contains(e.target);
         const isHandout = (window.PaperStore.meta && window.PaperStore.meta.paper_type) === 'handout';
         // A final drop can follow the last dragover at a different position.
         // Never commit a stale target when released on the source or elsewhere.
         const validDrop = isHandout
-            ? Boolean(drag && drag.target && (onPlaceholder || targetCard || targetSection))
+            ? Boolean(drag && drag.target && (onPlaceholder || targetCard || targetSection || targetSectionBlock))
             : Boolean(drag && drag.target && (onPlaceholder || (
                 targetCard && targetCard !== drag.element
                 && targetCard.dataset.qtype === drag.qType

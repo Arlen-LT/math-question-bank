@@ -2375,6 +2375,7 @@ def build_word_document(
     question_types: list | None = None,
     section_order: list | None = None,
     handout_notes: dict | None = None,
+    handout_placements: dict | None = None,
 ) -> tuple[bytes, dict]:
     """Build an A4 editable DOCX and return bytes plus conversion diagnostics."""
     prepared = [_prepare_question(item, uploads_dir) for item in questions_data]
@@ -2424,15 +2425,18 @@ def build_word_document(
     section_index = 0
     labels = custom_type_labels(question_types)
     if paper_type == "handout":
+        placements = handout_placements or {}
         for section_key in LECTURE_SECTION_ORDER:
-            qtypes = [
-                q_type for q_type in paper_type_order(grouped, paper_type, question_types, section_order)
-                if lecture_section_of_type(q_type) == section_key and grouped.get(q_type)
-            ]
             builder.add_lecture_section_heading(LECTURE_SECTION_LABELS[section_key])
             builder.add_lecture_note(str((handout_notes or {}).get(section_key, "") or ""))
-            for q_type in qtypes:
-                for item in grouped[q_type]:
+            for item in prepared:
+                question = item.question
+                question_id = question.get("id")
+                override = placements.get(str(question_id)) if question_id is not None else None
+                target = override if override in LECTURE_SECTION_LABELS else lecture_section_of_type(
+                    question.get("question_type", "single_choice")
+                )
+                if target == section_key:
                     ordered_items.append(item)
                     number_by_object[id(item)] = next_number
                     builder.add_question(item, next_number)

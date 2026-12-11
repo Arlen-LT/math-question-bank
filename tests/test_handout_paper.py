@@ -246,3 +246,20 @@ def test_handout_notes_endpoint(client, db_session, monkeypatch):
     assert data["knowledge"] == "AI知识要点"
     assert data["summary"] == "AI方法小结"
     assert seen
+
+
+def test_handout_placements_override_sections_in_latex_and_word():
+    data = [question(1, "single_choice"), question(2, "fill_in_blank")]
+    placements = {"1": "consolidation"}
+    tex = build_latex_document(
+        "曹杨校区", "一元二次方程", "handout", data, handout_placements=placements
+    )
+    basic_at = tex.index(r"\mathbanklecturesection{基础练习}")
+    consolidation_at = tex.index(r"\mathbanklecturesection{巩固练习}")
+    assert basic_at < tex.index("STEM2") < consolidation_at < tex.index("STEM1")
+
+    docx, _ = build_word_document(
+        "曹杨校区", "一元二次方程", "handout", data, handout_placements=placements
+    )
+    text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
+    assert text.index("【基础练习】") < text.index("STEM2") < text.index("【巩固练习】") < text.index("STEM1")

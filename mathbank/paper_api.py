@@ -106,6 +106,14 @@ def create_paper_router(
                 "knowledge": str(handout_notes.get("knowledge", "") or "")[:20000],
                 "summary": str(handout_notes.get("summary", "") or "")[:20000],
             }
+            handout_placements = payload.get("handout_placements")
+            if not isinstance(handout_placements, dict):
+                handout_placements = {}
+            meta["handout_placements"] = {
+                str(key): str(value)[:50]
+                for key, value in handout_placements.items()
+                if str(value)[:50] in {"example", "basic", "consolidation"}
+            }
             meta.pop("question_overrides", None)
             if question_overrides:
                 meta["question_overrides"] = question_overrides
@@ -205,6 +213,15 @@ def create_paper_router(
                 }
             else:
                 result["handout_notes"] = {"knowledge": "", "summary": ""}
+            stored_placements = stored_meta.get("handout_placements")
+            if isinstance(stored_placements, dict):
+                result["handout_placements"] = {
+                    str(key): str(value)[:50]
+                    for key, value in stored_placements.items()
+                    if str(value)[:50] in {"example", "basic", "consolidation"}
+                }
+            else:
+                result["handout_placements"] = {}
 
             def saved_overrides(question_id):
                 entry = stored_overrides.get(str(question_id))

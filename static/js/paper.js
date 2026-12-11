@@ -26,7 +26,8 @@
             solution_space_default: '7.0',
             show_notice: true,
             show_secret: true,
-            handout_notes: { knowledge: '', summary: '' }
+            handout_notes: { knowledge: '', summary: '' },
+            handout_placements: {}
         },
         filters: {
             compulsory: '',
@@ -2357,6 +2358,13 @@
                 }
             } catch (e) { }
         }
+        if (sheet && meta.paper_type === 'handout' && typeof window.renderReadOnlyQuestionAnswer === 'function') {
+            sheet.querySelectorAll('[data-handout-answer-qid]').forEach(node => {
+                const questionId = parseInt(node.dataset.handoutAnswerQid, 10);
+                const question = window.PaperStore.questionsMap[questionId];
+                if (question) window.renderReadOnlyQuestionAnswer(node, question);
+            });
+        }
         layoutPaperStemParagraphs(sheet);
         initializeAutoFigureSizing(sheet);
         if (sheet && !cartIncomplete) {
@@ -2775,6 +2783,7 @@
         const page = document.createElement('div');
         page.className = 'a4-paper-sheet w-full max-w-[794px] h-[1123px] bg-white text-slate-900 px-10 py-12 shadow-2xl rounded-sm border border-slate-300 font-serif leading-relaxed relative overflow-hidden select-none mb-8';
         page.innerHTML = `
+            ${meta.paper_type === 'handout' && pageIndex > 0 ? renderHandoutPageDecor() : ''}
             ${pageIndex === 0 ? `<div class="paper-page-header">${renderA4Header(meta, totalCount, totalScore, totalPages)}</div>` : ''}
             <div class="paper-page-content space-y-1.5 text-[13px]"></div>
             <div class="paper-page-footer absolute bottom-5 left-0 right-0 text-center text-xs font-serif text-slate-700 tracking-wider">
@@ -3062,7 +3071,7 @@
                 const question = getQuestion(item);
                 if (!question?.content?.trim()) continue;
                 const type = question.question_type || 'single_choice';
-                const section = sections.find(entry => entry.type === handoutSectionKeyForType(type));
+                const section = sections.find(entry => entry.type === getHandoutPlacementKey(question));
                 section.items.push({...item, questionNumber: number++, qType: type});
             }
             return sections;
@@ -3147,7 +3156,7 @@
                 qType: qType,
                 html: `
                     <div class="paper-sec-block mb-3 flex items-start gap-3" data-qtype="${safeType}">
-                        <h3 class="flex-1 min-w-0 font-bold font-serif mt-2 mb-2 ${secHeaderClass}">${secHeaderText}</h3>
+                        <h3 class="flex-1 min-w-0 font-bold font-serif mt-2 mb-2 ${secHeaderClass}" style="${isHandout ? 'color:#C92323;' : ''}">${secHeaderText}</h3>
                         ${(isExam19 || isHandout) ? '' : `
                         <div class="paper-section-controls flex shrink-0 gap-1 print:hidden" aria-label="${typeLabel}大题排序">
                             <button type="button" data-section-move="up" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'up')" ${sectionIndex === 0 ? 'disabled' : ''}
@@ -3333,6 +3342,7 @@
                             <div class="paper-question-content min-w-0 flex-1">
                                 ${stemLine}
                                 ${solutionBlankHtml}
+                                ${isHandout && qType === 'example' ? `<div class="handout-example-answer paper-answer-render-box rounded-xl border border-brand-100 bg-brand-50/40 px-3 py-2 mt-2 text-sm leading-relaxed overflow-x-auto" data-handout-answer-qid="${q ? q.id : 0}"></div>` : ''}
                             </div>
                         </div>
                     </div>
@@ -3432,6 +3442,57 @@
         });
 
         return newCart;
+    }
+
+    function applyHandoutSectionDrop(sourceId, target) {
+        const cart = window.PaperStore.cart.slice();
+        const sourceIndex = cart.findIndex(item => item.id === sourceId);
+        if (sourceIndex < 0) return false;
+
+        let targetSection = null;
+        let insertAt = null;
+        if (target.kind === 'question') {
+            const targetQuestion = window.PaperStore.questionsMap[target.qid];
+            if (!targetQuestion) return false;
+            targetSection = getHandoutPlacementKey(targetQuestion);
+            const targetIndex = cart.findIndex(item => item.id === target.qid);
+            if (targetIndex < 0) return false;
+            insertAt = targetIndex + (target.placeAfter ? 1 : 0);
+        } else if (target.kind === 'section') {
+            targetSection = target.section;
+            const firstIndex = cart.findIndex(item => {
+                const question = window.PaperStore.questionsMap[item.id];
+                return getHandoutPlacementKey(question) === targetSection;
+            });
+            insertAt = firstIndex < 0 ? cart.length : firstIndex;
+        }
+        if (!targetSection || !['example', 'basic', 'consolidation'].includes(targetSection)) {
+            return false;
+        }
+
+        const moved = cart.splice(sourceIndex, 1)[0];
+        let adjusted = insertAt;
+        if (sourceIndex < insertAt) adjusted -= 1;
+        cart.splice(Math.max(0, Math.min(adjusted, cart.length)), 0, moved);
+        window.PaperStore.cart = cart;
+
+        const placements = { ...(window.PaperStore.meta.handout_placements || {}) };
+        const sourceQuestion = window.PaperStore.questionsMap[sourceId];
+        const defaultSection = sourceQuestion
+            ? handoutSectionKeyForType(sourceQuestion.question_type || 'single_choice')
+            : 'consolidation';
+        if (targetSection === defaultSection) {
+            delete placements[String(sourceId)];
+        } else {
+            placements[String(sourceId)] = targetSection;
+        }
+        window.PaperStore.meta.handout_placements = placements;
+        saveMetaToStorage();
+        saveCartToStorage();
+        renderPart3QuestionStream();
+        window.renderPaperCanvas();
+        if (window.showToast) window.showToast('试题已移动到新小节', 'info');
+        return true;
     }
 
     // Move Question Order within same question type
@@ -3536,7 +3597,59 @@
         e.preventDefault();
         if (!draggedItemData || !dragPlaceholder) return;
 
+        const isHandout = (window.PaperStore.meta && window.PaperStore.meta.paper_type) === 'handout';
+        if (isHandout && dragPlaceholder.contains(e.target)) return;
+
         const targetCard = e.target.closest('.paper-q-item');
+        const targetSection = e.target.closest('.paper-sec-block');
+        if (isHandout) {
+            if (!targetCard && !targetSection) {
+                resetPaperDragTarget();
+                e.dataTransfer.dropEffect = 'none';
+                return;
+            }
+            let sectionKey = null;
+            if (targetCard) {
+                if (targetCard === draggedItemData.element) {
+                    resetPaperDragTarget();
+                    e.dataTransfer.dropEffect = 'none';
+                    return;
+                }
+                sectionKey = targetCard.dataset.qtype;
+            } else {
+                sectionKey = targetSection.dataset.qtype;
+            }
+            if (!['example', 'basic', 'consolidation'].includes(sectionKey)) {
+                e.dataTransfer.dropEffect = 'none';
+                resetPaperDragTarget();
+                return;
+            }
+            e.dataTransfer.dropEffect = 'move';
+            if (targetCard) {
+                const rect = targetCard.getBoundingClientRect();
+                const midY = rect.top + rect.height / 2;
+                draggedItemData.target = {
+                    kind: 'question',
+                    qid: parseInt(targetCard.dataset.qid, 10),
+                    section: sectionKey,
+                    placeAfter: e.clientY >= midY
+                };
+                if (e.clientY < midY) {
+                    if (targetCard.previousElementSibling !== dragPlaceholder) {
+                        targetCard.parentNode.insertBefore(dragPlaceholder, targetCard);
+                    }
+                } else if (targetCard.nextElementSibling !== dragPlaceholder) {
+                    targetCard.parentNode.insertBefore(dragPlaceholder, targetCard.nextElementSibling);
+                }
+            } else {
+                draggedItemData.target = { kind: 'section', section: sectionKey };
+                if (targetSection.nextElementSibling !== dragPlaceholder) {
+                    targetSection.parentNode.insertBefore(dragPlaceholder, targetSection.nextElementSibling);
+                }
+            }
+            return;
+        }
+
         if (!targetCard || targetCard === draggedItemData.element) {
             if (!dragPlaceholder.contains(e.target)) resetPaperDragTarget();
             return;
@@ -3555,7 +3668,9 @@
         const rect = targetCard.getBoundingClientRect();
         const midY = rect.top + rect.height / 2;
         draggedItemData.target = {
+            kind: 'question',
             qid: parseInt(targetCard.dataset.qid, 10),
+            section: targetCard.dataset.qtype,
             placeAfter: e.clientY >= midY
         };
 
@@ -3591,36 +3706,52 @@
         }
         draggedItemData = null;
         dragPlaceholder = null;
-        // Each question has its own page-block wrapper. Resolve the insertion
-        // against the cart's same-type IDs, independently of wrappers or pages.
-        const position = didDrop && drag.target ? getPaperDragTargetPosition(
-            window.PaperStore.cart, window.PaperStore.questionsMap,
-            drag.qType, drag.qid, drag.target.qid, drag.target.placeAfter
-        ) : null;
-        const reordered = position && position.fromIndex !== position.toIndex;
-        if (reordered) {
-            window.PaperStore.cart = reorderItemsWithinType(
-                window.PaperStore.cart, drag.qType, position.fromIndex, position.toIndex
-            );
-            saveCartToStorage();
+        let reordered = false;
+        if (didDrop && drag.target) {
+            if ((window.PaperStore.meta && window.PaperStore.meta.paper_type) === 'handout') {
+                reordered = applyHandoutSectionDrop(drag.qid, drag.target);
+            } else {
+                // Each question has its own page-block wrapper. Resolve the insertion
+                // against the cart's same-type IDs, independently of wrappers or pages.
+                const position = getPaperDragTargetPosition(
+                    window.PaperStore.cart, window.PaperStore.questionsMap,
+                    drag.qType, drag.qid, drag.target.qid, drag.target.placeAfter
+                );
+                reordered = position && position.fromIndex !== position.toIndex;
+                if (reordered) {
+                    window.PaperStore.cart = reorderItemsWithinType(
+                        window.PaperStore.cart, drag.qType, position.fromIndex, position.toIndex
+                    );
+                    saveCartToStorage();
+                }
+            }
         }
-        renderPart3QuestionStream();
-        window.renderPaperCanvas();
-        if (reordered && window.showToast) window.showToast('试题顺序已更新', 'info');
+        if (!reordered) {
+            renderPart3QuestionStream();
+            window.renderPaperCanvas();
+        } else if ((window.PaperStore.meta && window.PaperStore.meta.paper_type) !== 'handout') {
+            renderPart3QuestionStream();
+            window.renderPaperCanvas();
+            if (window.showToast) window.showToast('试题顺序已更新', 'info');
+        }
     };
 
     window.onPaperCanvasDrop = function (e) {
         e.preventDefault();
         const drag = draggedItemData;
         const targetCard = e.target.closest('.paper-q-item');
+        const targetSection = e.target.closest('.paper-sec-block');
         const onPlaceholder = dragPlaceholder && dragPlaceholder.contains(e.target);
+        const isHandout = (window.PaperStore.meta && window.PaperStore.meta.paper_type) === 'handout';
         // A final drop can follow the last dragover at a different position.
         // Never commit a stale target when released on the source or elsewhere.
-        const validDrop = Boolean(drag && drag.target && (onPlaceholder || (
-            targetCard && targetCard !== drag.element
-            && targetCard.dataset.qtype === drag.qType
-            && parseInt(targetCard.dataset.qid, 10) === drag.target.qid
-        )));
+        const validDrop = isHandout
+            ? Boolean(drag && drag.target && (onPlaceholder || targetCard || targetSection))
+            : Boolean(drag && drag.target && (onPlaceholder || (
+                targetCard && targetCard !== drag.element
+                && targetCard.dataset.qtype === drag.qType
+                && parseInt(targetCard.dataset.qid, 10) === drag.target.qid
+            )));
         window.onPaperCanvasDragEnd(e, validDrop);
     };
 
@@ -4040,6 +4171,7 @@
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
+                handout_placements: window.PaperStore.meta.handout_placements,
                 target: target,
                 questions: cartQuestions
             };
@@ -4559,6 +4691,7 @@
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
+                handout_placements: window.PaperStore.meta.handout_placements,
                 questions: buildCartQuestionsPayload()
             };
             await generateAndDownloadWord(payload);
@@ -4591,6 +4724,7 @@
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
+                handout_placements: window.PaperStore.meta.handout_placements,
                 questions: cartQuestions
             };
 
@@ -4666,6 +4800,7 @@
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
+                handout_placements: window.PaperStore.meta.handout_placements,
                 solution_space_default: window.PaperStore.meta.solution_space_default,
                 questions: cart
             };
@@ -4970,6 +5105,7 @@
                 window.PaperStore.meta.show_notice = paper.show_notice !== false;
                 window.PaperStore.meta.show_secret = paper.show_secret !== false;
                 window.PaperStore.meta.handout_notes = paper.handout_notes || { knowledge: '', summary: '' };
+                window.PaperStore.meta.handout_placements = paper.handout_placements || {};
 
                 // Rebuild cart & questionsMap
                 window.PaperStore.cart = [];
@@ -5154,11 +5290,20 @@
         return 'consolidation';
     }
 
+    function getHandoutPlacementKey(question) {
+        const placements = window.PaperStore && window.PaperStore.meta.handout_placements;
+        const override = placements ? placements[String(question ? question.id : '')] : null;
+        if (override === 'example' || override === 'basic' || override === 'consolidation') {
+            return override;
+        }
+        return handoutSectionKeyForType(question ? (question.question_type || 'single_choice') : 'single_choice');
+    }
+
     function getPaperReorderGroupKey(question) {
         const type = question ? (question.question_type || 'single_choice') : 'single_choice';
         const meta = window.PaperStore && window.PaperStore.meta;
         if (meta && meta.paper_type === 'handout') {
-            return handoutSectionKeyForType(type);
+            return getHandoutPlacementKey(question);
         }
         return type;
     }
@@ -5199,9 +5344,30 @@
 
     function getPaperPageFooterText(meta, pageIndex, totalPages) {
         if (meta.paper_type === 'handout') {
-            return `G-force　寄语：不积跬步，无以至千里；不积小流，无以成江海。　第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+            if (pageIndex === 0) return '';
+            return `G-force　寄语：不积跬步，无以至千里；不积小流，无以成江海。　第 ${pageIndex + 1} 页`;
         }
         return `数学试题第 ${pageIndex + 1} 页（共 ${totalPages} 页）`;
+    }
+
+    function renderHandoutPageDecor() {
+        const sx = A4_PAGE.width / 595.28;
+        const sy = A4_PAGE.height / 841.89;
+        const px = value => (value * sx).toFixed(1);
+        const py = value => (value * sy).toFixed(1);
+        const triangle = points => points.map(point => `${px(point[0])},${py(point[1])}`).join(' ');
+        return `
+            <div class="handout-page-decor pointer-events-none absolute inset-0 z-0" aria-hidden="true">
+                <svg viewBox="0 0 ${A4_PAGE.width} ${A4_PAGE.height}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;display:block;">
+                    <polygon points="${triangle([[11, 10], [96, 10], [11, 65]])}" fill="#17617D"></polygon>
+                    <polygon points="${triangle([[11, 10], [78, 10], [11, 48]])}" fill="#8DBAC8"></polygon>
+                    <polygon points="${triangle([[11, 10], [56, 10], [11, 34]])}" fill="#FFFFFF" fill-opacity="0.22"></polygon>
+                    <line x1="${px(102)}" y1="${py(59)}" x2="${px(582)}" y2="${py(59)}" stroke="#C92323" stroke-width="${(1.5 * sx).toFixed(1)}"></line>
+                    <line x1="${px(102)}" y1="${py(62)}" x2="${px(582)}" y2="${py(62)}" stroke="#C92323" stroke-width="${(0.45 * sx).toFixed(2)}"></line>
+                    <line x1="${px(102)}" y1="${py(758)}" x2="${px(582)}" y2="${py(758)}" stroke="#777777" stroke-width="${(0.8 * sx).toFixed(1)}"></line>
+                </svg>
+            </div>
+        `;
     }
 
     function getHandoutNotes() {

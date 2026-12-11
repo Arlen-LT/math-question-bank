@@ -8065,11 +8065,12 @@ def export_paper_tex(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         handout_notes = payload.get("handout_notes") or None
+        handout_placements = payload.get("handout_placements") or None
         questions_input = payload.get("questions", [])
         questions_data = _prepare_paper_export_questions(questions_input, db)
                 
-        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
-        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
+        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes, handout_placements=handout_placements)
+        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes, handout_placements=handout_placements)
         
         if paper_type == "exam_19":
             tex_answer_sheet = build_answer_sheet_latex(title, subtitle, questions_data)
@@ -8105,11 +8106,12 @@ def export_paper_bundle(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         handout_notes = payload.get("handout_notes") or None
+        handout_placements = payload.get("handout_placements") or None
         questions_input = payload.get("questions", [])
         questions_data = _prepare_paper_export_questions(questions_input, db)
                 
-        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
-        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
+        tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes, handout_placements=handout_placements)
+        tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes, handout_placements=handout_placements)
         
         if paper_type == "exam_19":
             tex_answer_sheet = build_answer_sheet_latex(title, subtitle, questions_data)
@@ -8224,13 +8226,14 @@ def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         handout_notes = payload.get("handout_notes") or None
+        handout_placements = payload.get("handout_placements") or None
         questions_input = payload.get("questions", [])
         questions_data = _prepare_paper_export_questions(questions_input, db)
                 
         if target == "sheet":
             tex_content = build_answer_sheet_latex(title, subtitle, questions_data)
         else:
-            tex_content = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=include_answers, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes)
+            tex_content = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=include_answers, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"), handout_notes=handout_notes, handout_placements=handout_placements)
 
         preflight, image_paths = preflight_paper_export(questions_data,
             {"answer_sheet" if target == "sheet" else "paper": tex_content},
@@ -8304,6 +8307,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         handout_notes = payload.get("handout_notes") or None
+        handout_placements = payload.get("handout_placements") or None
         questions_input = payload.get("questions", [])
         as_single_docx = bool(payload.get("as_single_docx", False))
         include_answers = bool(payload.get("include_answers", False))
@@ -8325,6 +8329,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
                 question_types=METADATA_CACHE.get("question_types", []),
                 section_order=payload.get("section_order"),
                 handout_notes=handout_notes,
+                handout_placements=handout_placements,
             )
             suffix = "_含答案与解析" if include_answers else ""
             filename = f"{safe_title}{suffix}.docx"
@@ -8355,6 +8360,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
             question_types=METADATA_CACHE.get("question_types", []),
             section_order=payload.get("section_order"),
             handout_notes=handout_notes,
+            handout_placements=handout_placements,
         )
         ans_docx, ans_diag = build_word_document(
             title,
@@ -8368,6 +8374,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
             question_types=METADATA_CACHE.get("question_types", []),
             section_order=payload.get("section_order"),
             handout_notes=handout_notes,
+            handout_placements=handout_placements,
         )
 
         zip_bytes = create_word_bundle_zip(title, main_docx, ans_docx)

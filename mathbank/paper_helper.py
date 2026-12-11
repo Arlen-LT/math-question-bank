@@ -939,6 +939,7 @@ def build_latex_document(
     question_types: list | None = None,
     section_order: list | None = None,
     handout_notes: dict | None = None,
+    handout_placements: dict | None = None,
 ) -> str:
     """
     Generate LaTeX source code based on exam-zh document class matching 试卷类模板.tex.
@@ -1206,24 +1207,27 @@ def build_latex_document(
     labels = custom_type_labels(question_types)
     question_number = 1
     handout_answer_lines: list[tuple[int, str]] = []
-    last_handout_section = None
 
     if paper_type == "handout":
+        placements = handout_placements or {}
+
+        def handout_section_for(item: dict) -> str:
+            question = item.get("question", {})
+            question_id = question.get("id")
+            override = placements.get(str(question_id)) if question_id is not None else None
+            if override in LECTURE_SECTION_LABELS:
+                return override
+            return lecture_section_of_type(
+                question.get("question_type", "single_choice")
+            )
+
         section_records: list[dict] = []
         for section_key in LECTURE_SECTION_ORDER:
-            section_qtypes = [
-                q_type for q_type in paper_type_order(grouped, paper_type, question_types, section_order)
-                if lecture_section_of_type(q_type) == section_key and grouped.get(q_type)
-            ]
-            if section_qtypes:
-                section_records.extend(
-                    {"key": section_key, "label": LECTURE_SECTION_LABELS[section_key], "q_type": q_type}
-                    for q_type in section_qtypes
-                )
-            else:
-                section_records.append(
-                    {"key": section_key, "label": LECTURE_SECTION_LABELS[section_key], "q_type": None}
-                )
+            section_records.append({
+                "key": section_key,
+                "label": LECTURE_SECTION_LABELS[section_key],
+                "items": [item for item in questions_data if handout_section_for(item) == section_key],
+            })
     else:
         section_records = [
             {"key": None, "label": None, "q_type": q_type}
@@ -1233,59 +1237,62 @@ def build_latex_document(
 
     for record in section_records:
         section_key = record["key"]
-        q_type = record["q_type"]
-        if q_type is None:
+        is_handout_record = paper_type == "handout"
+        if is_handout_record:
             lines.append(rf"\mathbanklecturesection{{{record['label']}}}")
-            note = str((handout_notes or {}).get(record["key"], "") or "").strip()
-            if note:
-                lines.append(clean_content_for_latex(note))
-            else:
-                lines.append(r"\mathbanksolutionspace{3.2cm}")
-            lines.append("")
-            continue
-        items = grouped[q_type]
-        written_type = is_written_question_type(q_type)
-        type_label = _escape_paper_type_label(labels.get(q_type, q_type))
-        count = len(items)
-        sec_score = sum(it.get("score", 5) for it in items)
-        unit_score = items[0].get("score", 5) if count > 0 else 5
-
-        if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
-            question_number = EXAM_19_STARTS[q_type]
-            lines.append(
-                rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
-            )
-
-        if paper_type == "handout":
-            if section_key != last_handout_section:
-                lines.append(rf"\mathbanklecturesection{{{record['label']}}}")
+            items = record["items"]
+            if section_key in {"knowledge", "summary"}:
+                note = str((handout_notes or {}).get(section_key, "") or "").strip()
+                if note:
+                    lines.append(clean_content_for_latex(note))
+                else:
+                    lines.append(r"\mathbanksolutionspace{3.2cm}")
                 lines.append("")
-                last_handout_section = section_key
-        elif paper_type == "quiz":
-            if q_type == "single_choice":
-                section_header = "单选题"
-            elif q_type == "multi_choice":
-                section_header = "多选题"
-            elif q_type == "fill_in_blank":
-                section_header = "填空题"
-            else:
-                section_header = "解答题" if q_type == "detailed_answer" else type_label
-            lines.append(f"\\section{{\n  {section_header}\n}}")
+                continue
             lines.append("")
         else:
-            if q_type == "single_choice":
-                section_header = f"选择题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。\n  在每小题给出的四个选项中，只有一项是符合题目要求的。"
-            elif q_type == "multi_choice":
-                section_header = f"多选题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。\n  在每小题给出的四个选项中，有多项符合题目要求。\n  全部选对的得 {unit_score} 分，部分选对的得部分分，有选错的得 0 分。"
-            elif q_type == "fill_in_blank":
-                section_header = f"填空题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。"
+            q_type = record["q_type"]
+            items = grouped[q_type]
+            type_label = _escape_paper_type_label(labels.get(q_type, q_type))
+            count = len(items)
+            sec_score = sum(it.get("score", 5) for it in items)
+            unit_score = items[0].get("score", 5) if count > 0 else 5
+            written_type = is_written_question_type(q_type)
+
+            if paper_type == "exam_19" and q_type in EXAM_19_STARTS:
+                question_number = EXAM_19_STARTS[q_type]
+                lines.append(
+                    rf"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {{{question_number}}} \ExplSyntaxOff"
+                )
+
+            if paper_type == "quiz":
+                if q_type == "single_choice":
+                    section_header = "单选题"
+                elif q_type == "multi_choice":
+                    section_header = "多选题"
+                elif q_type == "fill_in_blank":
+                    section_header = "填空题"
+                else:
+                    section_header = "解答题" if q_type == "detailed_answer" else type_label
+                lines.append(f"\\section{{\n  {section_header}\n}}")
+                lines.append("")
             else:
-                section_header = f"{'解答题' if q_type == 'detailed_answer' else type_label}：本题共 {count} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。"
-            lines.append(f"\\section{{\n  {section_header}\n}}")
-            lines.append("")
+                if q_type == "single_choice":
+                    section_header = f"选择题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。\n  在每小题给出的四个选项中，只有一项是符合题目要求的。"
+                elif q_type == "multi_choice":
+                    section_header = f"多选题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。\n  在每小题给出的四个选项中，有多项符合题目要求。\n  全部选对的得 {unit_score} 分，部分选对的得部分分，有选错的得 0 分。"
+                elif q_type == "fill_in_blank":
+                    section_header = f"填空题：本题共 {count} 小题，每小题 {unit_score} 分，共 {sec_score} 分。"
+                else:
+                    section_header = f"{'解答题' if q_type == 'detailed_answer' else type_label}：本题共 {count} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。"
+                lines.append(f"\\section{{\n  {section_header}\n}}")
+                lines.append("")
         
         for item in items:
             q = item.get("question", {})
+            if is_handout_record:
+                q_type = q.get("question_type", "single_choice")
+                written_type = is_written_question_type(q_type)
             raw_content = q.get("content", "")
             q_score = item.get("score", 5)
             content_tikz_assets = q.get("content_tikz_assets", [])

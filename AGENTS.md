@@ -25,7 +25,7 @@
 - **中转站模型 7:3 弹性 UI 布局与 Reasoning Effort 自动解析**：在系统 API 设置中选择中转站平台（`zhongzhan_gpt` 或 `zhongzhan_claude`）时，模型输入区域自动转换为 7:3 弹性比例（70% 模型名称，30% 推理强度）。后端由 `mathbank.ai_providers.parse_model_and_effort` 自动提取纯净模型名称并注入请求参数。
 - **全局 Tooltip 提示系统**：基于纯原生事件代理接管 `title` / `data-tooltip` 浮现（详见第 6 节交互规范）。
 - **PDF 数学环境中的全角括号**：默认 exam-zh 模板在数学字体初始化后，仅将 `（` / `）` 的 XeTeX 数学码与定界符码映射到数学左右括号，兼容普通公式、上下标及 `\left（...\right）`。正文与 `\text{（中文）}` 继续使用中文字体，数据库与导出题文字面值不改写，不忽略缺字警告。`tests/test_pdf_fullwidth_parentheses.py` 覆盖原文保真；`MATHBANK_TEST_SYMBOL_NATIVE=1` 验证真实编译无缺字及 PDF 实际括号。
-- **PDF 数学环境中的中文标点**：生成的 exam-zh 导言区在加载类前向 xeCJK 传入 `CJKmath=true`，使用已有 Fandol 中文数学字体绘制中文及 `，。；：！？、`，支持上下标和分式。保留上述全角括号数学码覆盖、ASCII 数学字体及正文/`\text` 的中文排版；不逐字替换题文或修改数据库，不屏蔽缺字。仅在 Docker 安装字体不足以给 XITS 数学字体提供自动回退。专项 `tests/test_pdf_cjk_math.py`，`MATHBANK_TEST_SYMBOL_NATIVE=1` 检查三模板真实 PDF 的标点、CJK/XITS 字体与脚本尺寸；构建 smoke 同时覆盖数学中文标点、括号和填空边界。
+- **PDF 数学环境中的中文标点**：生成的 exam-zh 导言区在加载类前向 xeCJK 传入 `CJKmath=true`，使用已有 Fandol 中文数学字体绘制中文及 `，。；：！？、`，支持上下标和分式。保留上述全角括号数学码覆盖、ASCII 数学字体及正文/`\text` 的中文排版；不逐字替换题文或修改数据库，不屏蔽缺字。仅在 Docker 安装字体不足以给 XITS 数学字体提供自动回退。半角中文标点（`｡｢｣､･`）只在导出副本中由 `paper_helper._normalize_halfwidth_cjk_punctuation` 映射为对应全角形式（Fandol 无 U+FF61–FF65 字形），数据库原文不改写。专项 `tests/test_pdf_cjk_math.py`，`MATHBANK_TEST_SYMBOL_NATIVE=1` 检查三模板真实 PDF 的标点、CJK/XITS 字体与脚本尺寸；构建 smoke 同时覆盖数学中文标点、括号和填空边界。
 
 
 > [!IMPORTANT]

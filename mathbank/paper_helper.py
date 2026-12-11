@@ -622,6 +622,20 @@ def _normalize_display_array_tags(content: str) -> str:
     return display.sub(replace, source)
 
 
+_HALFWIDTH_CJK_PUNCTUATION = str.maketrans({
+    "\uff61": "\u3002",  # ｡ 半角句号 -> 。
+    "\uff62": "\u300c",  # ｢ 半角左角括号 -> 「
+    "\uff63": "\u300d",  # ｣ 半角右角括号 -> 」
+    "\uff64": "\u3001",  # ､ 半角顿号 -> 、
+    "\uff65": "\u30fb",  # ･ 半角中点 -> ・
+})
+
+
+def _normalize_halfwidth_cjk_punctuation(text: str) -> str:
+    """Map halfwidth CJK punctuation to the Fandol-covered fullwidth forms."""
+    return text.translate(_HALFWIDTH_CJK_PUNCTUATION) if text else text
+
+
 def clean_content_for_latex(
     content: str,
     q_type: str = "",
@@ -637,7 +651,7 @@ def clean_content_for_latex(
     if not content:
         return r"\paren" if q_type in {"single_choice", "multi_choice"} else ""
     
-    text = strip_source_attribution_comment(content)
+    text = _normalize_halfwidth_cjk_punctuation(strip_source_attribution_comment(content))
     token_prefix = "MATHBANKTIKZ" + hashlib.sha256(text.encode()).hexdigest()
     while token_prefix in text or any(token_prefix in code for code in (tikz_sources or {}).values()):
         token_prefix += "X"

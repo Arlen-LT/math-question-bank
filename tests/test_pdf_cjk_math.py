@@ -68,3 +68,42 @@ def test_native_pdf_preserves_punctuation_glyphs_styles_and_math_fonts(tmp_path,
         assert "后继续" in text and "中文" in text
         assert "(" in text and ")" in text
         document[0].get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).save(tmp_path / f"{paper_type}.png")
+
+
+HALFWIDTH_CONTENT = r"已知集合$A=\{1,2,3\}$､求$A$｡条件｢一元二次方程｣･参考｡"
+
+
+def test_export_maps_halfwidth_cjk_punctuation_to_fullwidth():
+    items = [{"question": {"id": 2, "question_type": "detailed_answer",
+                           "content": HALFWIDTH_CONTENT, "answer_markdown": "解析､结束｡"},
+              "score": 5}]
+    original = deepcopy(items)
+    tex = build_latex_document("半角标点", "", "quiz", items, include_answers=True,
+                               show_secret=False, show_notice=False)
+    assert items == original
+    for halfwidth in ("｡", "｢", "｣", "､", "･"):
+        assert halfwidth not in tex
+    assert r"已知集合$A=\{1,2,3\}$、求$A$。" in tex
+    assert "「一元二次方程」" in tex
+    assert "・参考。" in tex
+    assert "解析、结束。" in tex
+
+
+@pytest.mark.skipif(os.environ.get("MATHBANK_TEST_SYMBOL_NATIVE") != "1",
+                    reason="Opt-in native XeLaTeX halfwidth punctuation validation")
+def test_native_pdf_halfwidth_punctuation_compiles():
+    import pymupdf
+
+    items = [{"question": {"id": 2, "question_type": "detailed_answer",
+                           "content": HALFWIDTH_CONTENT, "answer_markdown": "解析､结束｡"},
+              "score": 5}]
+    tex = build_latex_document("半角标点", "", "quiz", items, include_answers=True,
+                               show_secret=False, show_notice=False)
+    pdf, log = compile_tex_to_pdf(tex)
+    assert pdf, log[-7000:]
+    assert "Missing character" not in log
+    with pymupdf.open(stream=pdf, filetype="pdf") as document:
+        text = "".join(page.get_text() for page in document)
+    assert "、" in text and "。" in text and "「" in text
+    assert ("・" in text or "·" in text)
+    assert "､" not in text and "｡" not in text

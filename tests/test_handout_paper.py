@@ -308,22 +308,29 @@ def test_handout_placements_override_sections_in_latex_and_word():
 
 
 def test_handout_fields_render_on_cover_and_word():
-    fields = {"title": "授课讲义", "teacher": "王老师", "head_teacher": "李老师", "time": "周六 14:00"}
+    fields = {"campus": "徐汇校区", "title": "授课讲义",
+              "teacher": "王老师", "head_teacher": "李老师", "time": "周六 14:00"}
     tex = build_latex_document(
-        "曹杨校区", "一元二次方程", "handout", [question(1, "single_choice")],
+        "函数主标题", "导数副标题", "handout", [question(1, "single_choice")],
         handout_fields=fields,
     )
     assert "授\\hspace{0.6em}课\\hspace{0.6em}讲\\hspace{0.6em}义" in tex
     assert "王老师" in tex and "李老师" in tex and "周六 14:00" in tex
+    assert "徐汇校区" in tex
+    # 主标题与副标题不再出现在封面，而是排在封面之后的第一页正中。
+    cover_end = tex.index("\\null\\newpage")
+    assert tex.index("函数主标题", cover_end) > cover_end
+    assert tex.index("导数副标题", cover_end) > cover_end
 
     docx, _ = build_word_document(
-        "曹杨校区", "一元二次方程", "handout", [question(1, "single_choice")],
+        "函数主标题", "导数副标题", "handout", [question(1, "single_choice")],
         handout_fields=fields,
     )
     text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
     assert "任课老师：王老师" in text
     assert "班主任：李老师" in text
     assert "时间：周六 14:00" in text
+    assert "函数主标题" in text and "导数副标题" in text and "徐汇校区" in text
 
 
 def test_handout_written_questions_keep_solution_space():

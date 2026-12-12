@@ -28,7 +28,7 @@
             show_secret: true,
             handout_notes: { knowledge: '', summary: '' },
             handout_placements: {},
-            handout_fields: { title: '试听讲义', teacher: '', head_teacher: '', time: '' }
+            handout_fields: { campus: '曹杨校区', title: '试听讲义', teacher: '', head_teacher: '', time: '' }
         },
         filters: {
             compulsory: '',
@@ -3356,6 +3356,25 @@
             });
         });
 
+        if (isHandout && ((meta.title && meta.title.trim()) || (meta.subtitle && meta.subtitle.trim()))) {
+            blocks.unshift({
+                type: 'section_title',
+                qType: '',
+                html: `
+                    <div class="text-center mb-2">
+                        ${(meta.title && meta.title.trim()) ? `<div contenteditable="true" oninput="updatePaperMeta('title', this.innerText)" onblur="saveMetaToStorage()"
+                            title="点击修改主标题" placeholder="+ 点击添加主标题"
+                            class="canvas-meta-title outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all inline-block min-w-[160px] font-bold"
+                            style="font-size:22px;line-height:1.3;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;" spellcheck="false">${escapeHtml(meta.title)}</div>` : ''}
+                        ${(meta.subtitle && meta.subtitle.trim()) ? `<div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
+                            title="点击修改副标题" placeholder="+ 点击添加副标题"
+                            class="canvas-meta-subtitle outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all inline-block min-w-[120px]"
+                            style="font-size:15px;line-height:1.3;color:#333;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;" spellcheck="false">${escapeHtml(meta.subtitle)}</div>` : ''}
+                    </div>
+                `
+            });
+        }
+
         const initialContent = blocks.map((block, index) => `
             <div class="paper-page-block flow-root" data-paper-block-index="${index}" data-paper-block-type="${block.type}" data-paper-block-qtype="${escapeHtml(block.qType || '')}" ${block.type === 'section_title' ? 'ondragover="onPaperCanvasDragOver(event)" ondrop="onPaperCanvasDrop(event)"' : ''}>
                 ${block.html}
@@ -5200,13 +5219,17 @@
             const data = await res.json();
             if (data.status === 'success' && data.data) {
                 const paper = data.data;
-                const cartQuestions = (paper.questions || []).map(item => ({
+                const defaultSpace = normalizePaperSolutionSpace(
+                    paper.solution_space_default, paper.paper_type === 'exam_19' ? 0 : 7
+                ).toFixed(1);
+                const cartQuestions = (paper.questions || []).map((item, index) => ({
                     id: item.id,
                     score: item.score,
+                    order: index + 1,
                     solution_space_lines: item.solution_space_lines,
-                    solution_space: item.solution_space ?? paper.solution_space_default,
+                    solution_space: item.solution_space != null ? String(item.solution_space) : defaultSpace,
                     figure_align: getQuestionFigAlign(item.question),
-                    figure_align_custom: Boolean(item.question.figure_align_custom || item.question.custom_figure_align),
+                    figure_align_custom: Boolean(item.question && (item.question.figure_align_custom || item.question.custom_figure_align)),
                     figure_size: getQuestionFigSize(item.question)
                 }));
 
@@ -5226,6 +5249,7 @@
                         handout_notes: paper.handout_notes || { knowledge: '', summary: '' },
                         handout_placements: paper.handout_placements || {},
                         handout_fields: paper.handout_fields || {},
+                        solution_space_default: paper.solution_space_default,
                         target: 'paper',
                         questions: cartQuestions
                     })
@@ -5336,12 +5360,11 @@
     }
 
     function renderHandoutCover(meta) {
-        const brand = (meta.title && meta.title.trim()) ? escapeHtml(meta.title) : '曹杨校区';
-        const topic = (meta.subtitle && meta.subtitle.trim()) ? escapeHtml(meta.subtitle) : '';
         const pctX = value => ((value / 595.28) * 100).toFixed(3) + '%';
         const pctY = value => ((value / 841.89) * 100).toFixed(3) + '%';
         const height = A4_PAGE.height - 96;
         const fields = (meta.handout_fields && typeof meta.handout_fields === 'object') ? meta.handout_fields : {};
+        const brand = escapeHtml(String(fields.campus || '曹杨校区').trim() || '曹杨校区');
         const handoutTitle = escapeHtml(String(fields.title || '试听讲义').trim() || '试听讲义');
         const teacherValue = escapeHtml(String(fields.teacher || '').trim());
         const headTeacherValue = escapeHtml(String(fields.head_teacher || '').trim());
@@ -5351,7 +5374,7 @@
                 <div class="pointer-events-none absolute" style="left:${pctX(43)}; top:${pctY(133)}; width:${pctX(330 - 43)}; height:${pctY(493 - 133)}; background:#F6A07F;"></div>
                 <div class="pointer-events-none absolute" style="left:${pctX(87)}; top:${pctY(215)}; width:${pctX(550 - 87)}; height:${pctY(398 - 215)}; background:rgba(255,243,239,0.85); border:2.4px solid #FBD3C2;"></div>
                 <div class="absolute text-center" style="left:${pctX(319)}; top:${pctY(275)}; transform:translate(-50%,-50%); max-width:${pctX(550 - 87 - 40)};">
-                    <div contenteditable="true" oninput="updatePaperMeta('title', this.innerText)" onblur="saveMetaToStorage()"
+                    <div contenteditable="true" oninput="updateHandoutField('campus', this.innerText)" onblur="saveMetaToStorage()"
                         title="点击修改机构/校区名" placeholder="+ 点击添加机构/校区名"
                         class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
                         style="font-size:72px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;white-space:nowrap;">${brand}</div>
@@ -5362,12 +5385,6 @@
                         class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all"
                         style="font-size:53px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;letter-spacing:0.18em;">${handoutTitle}</div>
                 </div>
-                ${topic ? `<div class="absolute text-center" style="left:${pctX(319)}; top:${pctY(458)}; transform:translate(-50%,-50%);">
-                    <div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
-                        title="点击修改课程主题" placeholder="+ 点击添加课程主题"
-                        class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
-                        style="font-size:19px;line-height:1.3;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;white-space:nowrap;">${topic}</div>
-                </div>` : ''}
                 <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(572)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">任课老师：</div>
                 <div contenteditable="true" oninput="updateHandoutField('teacher', this.innerText)" onblur="saveMetaToStorage()"
                     title="点击填写任课老师" class="absolute text-center outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded transition-all"

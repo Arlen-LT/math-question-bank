@@ -118,6 +118,7 @@ def create_paper_router(
             if not isinstance(handout_fields, dict):
                 handout_fields = {}
             meta["handout_fields"] = {
+                "campus": str(handout_fields.get("campus", "") or "")[:100],
                 "title": str(handout_fields.get("title", "") or "")[:100],
                 "teacher": str(handout_fields.get("teacher", "") or "")[:200],
                 "head_teacher": str(handout_fields.get("head_teacher", "") or "")[:200],
@@ -234,13 +235,15 @@ def create_paper_router(
             stored_fields = stored_meta.get("handout_fields")
             if isinstance(stored_fields, dict):
                 result["handout_fields"] = {
+                    "campus": str(stored_fields.get("campus", "") or "")[:100],
                     "title": str(stored_fields.get("title", "") or "")[:100],
                     "teacher": str(stored_fields.get("teacher", "") or "")[:200],
                     "head_teacher": str(stored_fields.get("head_teacher", "") or "")[:200],
                     "time": str(stored_fields.get("time", "") or "")[:200],
                 }
             else:
-                result["handout_fields"] = {"title": "试听讲义", "teacher": "", "head_teacher": "", "time": ""}
+                result["handout_fields"] = {"campus": "曹杨校区", "title": "试听讲义",
+                                            "teacher": "", "head_teacher": "", "time": ""}
 
             def saved_overrides(question_id):
                 entry = stored_overrides.get(str(question_id))

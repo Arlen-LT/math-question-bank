@@ -1344,7 +1344,8 @@ class WordExamBuilder:
         title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         title_p.paragraph_format.space_before = Pt(2)
         title_p.paragraph_format.space_after = Pt(3)
-        display_title = title or ("曹杨校区" if is_handout else "未命名试卷")
+        campus = str((handout_fields or {}).get("campus") or "").strip() or "曹杨校区"
+        display_title = campus if is_handout else (title or "未命名试卷")
         run = title_p.add_run(display_title)
         _set_run_font(run, 18, bold=True, cjk_font=CJK_TITLE_FONT)
 
@@ -1365,6 +1366,14 @@ class WordExamBuilder:
             handout_p.paragraph_format.space_after = Pt(4)
             run = handout_p.add_run("  ".join(handout_title))
             _set_run_font(run, 22, bold=True, cjk_font=CJK_TITLE_FONT)
+
+        if is_handout and title and title.strip():
+            main_title_p = self.doc.add_paragraph()
+            main_title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            main_title_p.paragraph_format.space_before = Pt(6)
+            main_title_p.paragraph_format.space_after = Pt(2)
+            run = main_title_p.add_run(title.strip())
+            _set_run_font(run, 16, bold=True, cjk_font=CJK_TITLE_FONT)
 
         if subtitle:
             subtitle_p = self.doc.add_paragraph()

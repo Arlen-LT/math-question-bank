@@ -910,11 +910,10 @@ def _paper_font_size(role: str) -> str:
     return rf"\fontsize{{{size:g}bp}}{{{leading:g}bp}}\selectfont"
 
 
-def _handout_cover_lines(paper_title: str, sub_title: str, handout_fields: dict | None = None) -> list[str]:
-    """TikZ overlay cover page matching the supplied 试听讲义 Word template."""
-    brand = _escape_paper_type_label(paper_title or "曹杨校区")
-    topic = _escape_paper_type_label(sub_title) if sub_title else ""
+def _handout_cover_lines(handout_fields: dict | None = None) -> list[str]:
+    """TikZ overlay cover page matching the supplied 讲义 Word template."""
     fields = handout_fields or {}
+    brand = _escape_paper_type_label(str(fields.get("campus") or "").strip() or "曹杨校区")
     handout_title = str(fields.get("title") or "").strip() or "试听讲义"
     spaced_title = r"\hspace{0.6em}".join(_escape_paper_type_label(char) for char in handout_title)
     teacher = _escape_paper_type_label(str(fields.get("teacher") or "").strip())
@@ -929,10 +928,6 @@ def _handout_cover_lines(paper_title: str, sub_title: str, handout_fields: dict 
         rf"  \node[text=titlegray,font=\heiti\bfseries\fontsize{{54}}{{54}}\selectfont] at (319,275) {{{brand}}};",
         rf"  \node[text=titlegray,font=\heiti\bfseries\fontsize{{40}}{{40}}\selectfont] at (319,342) {{{spaced_title}}};",
     ]
-    if topic:
-        lines.append(
-            rf"  \node[text=titlegray,font=\heiti\fontsize{{14}}{{18}}\selectfont] at (319,458) {{{topic}}};"
-        )
     lines.extend([
         r"  \node[anchor=base west,font=\large] at (180,572) {任课老师：};",
         r"  \draw[line width=0.6pt] (257,576) -- (415,576);",
@@ -970,7 +965,7 @@ def build_latex_document(
     questions_data: list of dicts with keys 'question' (Question dict) and 'score' (int).
     """
     if paper_type == "handout":
-        paper_title = title.strip() or "曹杨校区"
+        paper_title = title.strip()
     else:
         paper_title = title.strip() or "2025 年普通高等学校招生全国统一考试(模拟卷)"
     sub_title = subtitle.strip()
@@ -1194,7 +1189,21 @@ def build_latex_document(
     
     if paper_type == "handout":
         lines.append(r"\newgeometry{bottom=3.6cm}")
-        lines.extend(_handout_cover_lines(paper_title, sub_title, handout_fields))
+        lines.extend(_handout_cover_lines(handout_fields))
+        if paper_title or sub_title:
+            lines.append(r"\begin{center}")
+            if paper_title:
+                lines.append(
+                    rf"{{\heiti\bfseries\fontsize{{20bp}}{{26bp}}\selectfont "
+                    rf"{_escape_paper_type_label(paper_title)}\par}}"
+                )
+            if sub_title:
+                lines.append(
+                    rf"{{\heiti\fontsize{{14bp}}{{20bp}}\selectfont "
+                    rf"{_escape_paper_type_label(sub_title)}\par}}"
+                )
+            lines.append(r"\end{center}")
+            lines.append(r"\vspace{6bp}")
     else:
         lines.append(r"\maketitle")
         if sub_title:

@@ -114,12 +114,21 @@ def create_paper_router(
                 for key, value in handout_placements.items()
                 if str(value)[:50] in LECTURE_QUESTION_SECTIONS
             }
+            handout_fields = payload.get("handout_fields")
+            if not isinstance(handout_fields, dict):
+                handout_fields = {}
+            meta["handout_fields"] = {
+                "title": str(handout_fields.get("title", "") or "")[:100],
+                "teacher": str(handout_fields.get("teacher", "") or "")[:200],
+                "head_teacher": str(handout_fields.get("head_teacher", "") or "")[:200],
+                "time": str(handout_fields.get("time", "") or "")[:200],
+            }
             meta.pop("question_overrides", None)
             if question_overrides:
                 meta["question_overrides"] = question_overrides
             if "solution_space_default" in payload:
                 meta["solution_space_default"] = normalize_solution_space_cm(
-                    payload["solution_space_default"], default=0 if paper_type in {"exam_19", "handout"} else 7,
+                    payload["solution_space_default"], default=0 if paper_type == "exam_19" else 7,
                 )
 
             paper = Paper(
@@ -203,7 +212,7 @@ def create_paper_router(
             result = paper.to_dict()
             if "solution_space_default" in stored_meta:
                 result["solution_space_default"] = normalize_solution_space_cm(
-                    stored_meta["solution_space_default"], default=0 if paper.paper_type in {"exam_19", "handout"} else 7,
+                    stored_meta["solution_space_default"], default=0 if paper.paper_type == "exam_19" else 7,
                 )
             stored_notes = stored_meta.get("handout_notes")
             if isinstance(stored_notes, dict):
@@ -222,6 +231,16 @@ def create_paper_router(
                 }
             else:
                 result["handout_placements"] = {}
+            stored_fields = stored_meta.get("handout_fields")
+            if isinstance(stored_fields, dict):
+                result["handout_fields"] = {
+                    "title": str(stored_fields.get("title", "") or "")[:100],
+                    "teacher": str(stored_fields.get("teacher", "") or "")[:200],
+                    "head_teacher": str(stored_fields.get("head_teacher", "") or "")[:200],
+                    "time": str(stored_fields.get("time", "") or "")[:200],
+                }
+            else:
+                result["handout_fields"] = {"title": "试听讲义", "teacher": "", "head_teacher": "", "time": ""}
 
             def saved_overrides(question_id):
                 entry = stored_overrides.get(str(question_id))

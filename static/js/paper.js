@@ -27,7 +27,8 @@
             show_notice: true,
             show_secret: true,
             handout_notes: { knowledge: '', summary: '' },
-            handout_placements: {}
+            handout_placements: {},
+            handout_fields: { title: '试听讲义', teacher: '', head_teacher: '', time: '' }
         },
         filters: {
             compulsory: '',
@@ -1109,7 +1110,7 @@
                     <div class="workspace-filter-grid">
                         <label>主标题<input type="text" id="paperMetaTitle" value="${escapeHtml(meta.title)}" oninput="updatePaperMeta('title', this.value)" onchange="updatePaperMeta('title', this.value)" class="glass-input"></label>
                         <label>副标题 / 备注<input type="text" id="paperMetaSubtitle" value="${escapeHtml(meta.subtitle)}" oninput="updatePaperMeta('subtitle', this.value)" onchange="updatePaperMeta('subtitle', this.value)" class="glass-input"></label>
-                        <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select"><option value="exam_19" ${meta.paper_type === 'exam_19' ? 'selected' : ''}>19题高考卷（含答题卡）</option><option value="exam" ${meta.paper_type === 'exam' ? 'selected' : ''}>常规试卷</option><option value="quiz" ${meta.paper_type === 'quiz' ? 'selected' : ''}>日常小练</option><option value="handout" ${meta.paper_type === 'handout' ? 'selected' : ''}>试听讲义</option></select></label>
+                        <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select"><option value="exam_19" ${meta.paper_type === 'exam_19' ? 'selected' : ''}>19题高考卷（含答题卡）</option><option value="exam" ${meta.paper_type === 'exam' ? 'selected' : ''}>常规试卷</option><option value="quiz" ${meta.paper_type === 'quiz' ? 'selected' : ''}>日常小练</option><option value="handout" ${meta.paper_type === 'handout' ? 'selected' : ''}>讲义</option></select></label>
                     </div>
                 </section>
                 <section id="paperAiDetails" class="paper-configuration-panel paper-ai-details paper-control-section" aria-labelledby="togglePaperAiBtn" ${window.PaperStore.isAiExpanded ? '' : 'hidden'}>
@@ -1253,7 +1254,7 @@
     window.updatePaperMeta = function (key, value) {
         window.PaperStore.meta[key] = value;
         if (key === 'paper_type') {
-            const newDefault = (value === 'exam_19' || value === 'handout') ? '0.0' : '7.0';
+            const newDefault = value === 'exam_19' ? '0.0' : '7.0';
             window.PaperStore.meta.solution_space_default = newDefault;
             window.PaperStore.cart.forEach(item => {
                 item.solution_space = newDefault;
@@ -2280,7 +2281,6 @@
                                 </div>
                             </div>
                             <!-- Solution Space Selector -->
-                            ${meta.paper_type === 'handout' ? '' : `
                             <div class="flex items-center space-x-1 text-xs">
                                 <span class="text-slate-500 font-semibold dark:text-slate-300 flex items-center space-x-1">
                                     <i class="fa-solid fa-arrows-up-down text-brand-500"></i>
@@ -2299,7 +2299,6 @@
                                 </select>
                                 <input type="number" min="0" max="30" step="0.5" aria-label="全卷解答题留白厘米，0到30" title="可手动输入0到30厘米" value="${normalizePaperSolutionSpace(meta.solution_space_default, meta.paper_type === 'exam_19' ? 0 : 7).toFixed(1)}" onchange="window.updateGlobalSolutionSpace(this.value)" class="paper-global-solution-input w-16 px-1 py-1 rounded border border-brand-200 text-center"><span>cm</span>
                             </div>
-                            `}
                         </div>
                     </div>
 
@@ -3187,8 +3186,8 @@
                 const solutionLines = getPaperSolutionLines(item);
                 let isSolSpaceEmbedded = false;
 
-                if (!isHandout && itemWritten) {
-                    const defaultFallback = (meta.paper_type === 'exam_19' || meta.paper_type === 'handout') ? '0.0' : '7.0';
+                if (itemWritten) {
+                    const defaultFallback = meta.paper_type === 'exam_19' ? '0.0' : '7.0';
                     const defaultSpace = parseFloat(meta.solution_space_default !== undefined ? meta.solution_space_default : defaultFallback);
                     solSpaceCm = solutionLines === null
                         ? normalizePaperSolutionSpace(item.solution_space ?? defaultSpace)
@@ -3247,7 +3246,7 @@
                 }
 
                 let solutionBlankHtml = '';
-                if (!isHandout && itemWritten) {
+                if (itemWritten) {
                     const lineHeight = solutionLines === null ? 0 : PAPER_SOLUTION_LINES.px;
                     const spacePx = lineHeight ? solutionLines * lineHeight : Math.round(solSpaceCm * 96 / 2.54);
                     const isZero = solSpaceCm <= 0;
@@ -3322,7 +3321,7 @@
 
                         <!-- Hover Action Bar: Drag Handle & Quick Move/Remove Buttons -->
                         <div class="paper-canvas-toolbar absolute right-2 top-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-[10px] font-sans select-none z-10">
-                            ${(!isHandout && itemWritten) ? `<button type="button" data-paper-solution-lines="${q.id}"
+                            ${itemWritten ? `<button type="button" data-paper-solution-lines="${q.id}"
                                 class="toolbar-btn px-1 py-0.5" title="回车增加一行，退格减少一行"
                                 aria-keyshortcuts="Enter Backspace" onkeydown="window.editPaperSolutionLines(event, ${q.id})"
                                 onclick="this.focus({preventScroll: true})">${solutionLines === null ? '留白行数' : `留白 ${solutionLines} 行`}</button>` : ''}
@@ -4191,6 +4190,7 @@
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
                 handout_placements: window.PaperStore.meta.handout_placements,
+                handout_fields: window.PaperStore.meta.handout_fields,
                 target: target,
                 questions: cartQuestions
             };
@@ -4711,6 +4711,7 @@
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
                 handout_placements: window.PaperStore.meta.handout_placements,
+                handout_fields: window.PaperStore.meta.handout_fields,
                 questions: buildCartQuestionsPayload()
             };
             await generateAndDownloadWord(payload);
@@ -4744,6 +4745,7 @@
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
                 handout_placements: window.PaperStore.meta.handout_placements,
+                handout_fields: window.PaperStore.meta.handout_fields,
                 questions: cartQuestions
             };
 
@@ -4820,6 +4822,7 @@
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 handout_notes: window.PaperStore.meta.handout_notes,
                 handout_placements: window.PaperStore.meta.handout_placements,
+                handout_fields: window.PaperStore.meta.handout_fields,
                 solution_space_default: window.PaperStore.meta.solution_space_default,
                 questions: cart
             };
@@ -4875,7 +4878,7 @@
                 exam_19: '19题高考卷',
                 exam: '常规试卷',
                 quiz: '日常小练',
-                handout: '讲义/教案'
+                handout: '讲义'
             };
             container.innerHTML = `<div class="records-paper-grid">${papers.map((paper) => {
                 const paperId = Number.parseInt(paper.id, 10);
@@ -5056,7 +5059,7 @@
                     'exam_19': { label: '19题高考卷', color: 'bg-indigo-50 text-indigo-600 border-indigo-200 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-300' },
                     'exam': { label: '常规试卷', color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300' },
                     'quiz': { label: '日常小练', color: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300' },
-                    'handout': { label: '讲义/教案', color: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300' }
+                    'handout': { label: '讲义', color: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300' }
                 };
 
                 container.innerHTML = papers.map(p => {
@@ -5119,12 +5122,14 @@
                 window.PaperStore.meta.subtitle = paper.subtitle || '';
                 window.PaperStore.meta.paper_type = paper.paper_type || 'exam';
                 window.PaperStore.meta.solution_space_default = paper.solution_space_default
-                    ?? ((paper.paper_type === 'exam_19' || paper.paper_type === 'handout') ? '0.0' : '7.0');
+                    ?? (paper.paper_type === 'exam_19' ? '0.0' : '7.0');
                 window.PaperStore.meta.section_order = normalizeSectionOrder(paper.section_order);
                 window.PaperStore.meta.show_notice = paper.show_notice !== false;
                 window.PaperStore.meta.show_secret = paper.show_secret !== false;
                 window.PaperStore.meta.handout_notes = paper.handout_notes || { knowledge: '', summary: '' };
                 window.PaperStore.meta.handout_placements = paper.handout_placements || {};
+                window.PaperStore.meta.handout_fields = paper.handout_fields
+                    || { title: '试听讲义', teacher: '', head_teacher: '', time: '' };
 
                 // Rebuild cart & questionsMap
                 window.PaperStore.cart = [];
@@ -5218,6 +5223,9 @@
                         section_order: normalizeSectionOrder(paper.section_order),
                         show_notice: paper.show_notice !== false,
                         show_secret: paper.show_secret !== false,
+                        handout_notes: paper.handout_notes || { knowledge: '', summary: '' },
+                        handout_placements: paper.handout_placements || {},
+                        handout_fields: paper.handout_fields || {},
                         target: 'paper',
                         questions: cartQuestions
                     })
@@ -5333,6 +5341,11 @@
         const pctX = value => ((value / 595.28) * 100).toFixed(3) + '%';
         const pctY = value => ((value / 841.89) * 100).toFixed(3) + '%';
         const height = A4_PAGE.height - 96;
+        const fields = (meta.handout_fields && typeof meta.handout_fields === 'object') ? meta.handout_fields : {};
+        const handoutTitle = escapeHtml(String(fields.title || '试听讲义').trim() || '试听讲义');
+        const teacherValue = escapeHtml(String(fields.teacher || '').trim());
+        const headTeacherValue = escapeHtml(String(fields.head_teacher || '').trim());
+        const timeValue = escapeHtml(String(fields.time || '').trim());
         return `
             <div class="handout-cover relative" style="width:100%;height:${height}px;overflow:hidden;">
                 <div class="pointer-events-none absolute" style="left:${pctX(43)}; top:${pctY(133)}; width:${pctX(330 - 43)}; height:${pctY(493 - 133)}; background:#F6A07F;"></div>
@@ -5343,7 +5356,12 @@
                         class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-4 transition-all"
                         style="font-size:72px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;white-space:nowrap;">${brand}</div>
                 </div>
-                <div class="absolute text-center select-none" style="left:${pctX(319)}; top:${pctY(342)}; transform:translate(-50%,-50%); white-space:nowrap; font-size:53px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;">试&nbsp;听&nbsp;讲&nbsp;义</div>
+                <div class="absolute text-center" style="left:${pctX(319)}; top:${pctY(342)}; transform:translate(-50%,-50%); white-space:nowrap;">
+                    <div contenteditable="true" oninput="updateHandoutField('title', this.innerText)" onblur="saveMetaToStorage()"
+                        title="点击修改讲义标题（如：授课讲义 / 试听讲义）"
+                        class="outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all"
+                        style="font-size:53px;line-height:1;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;font-weight:700;letter-spacing:0.18em;">${handoutTitle}</div>
+                </div>
                 ${topic ? `<div class="absolute text-center" style="left:${pctX(319)}; top:${pctY(458)}; transform:translate(-50%,-50%);">
                     <div contenteditable="true" oninput="updatePaperMeta('subtitle', this.innerText)" onblur="saveMetaToStorage()"
                         title="点击修改课程主题" placeholder="+ 点击添加课程主题"
@@ -5351,15 +5369,28 @@
                         style="font-size:19px;line-height:1.3;color:#3C3C3C;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;white-space:nowrap;">${topic}</div>
                 </div>` : ''}
                 <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(572)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">任课老师：</div>
-                <div class="pointer-events-none absolute" style="left:${pctX(257)}; top:${pctY(576)}; width:${pctX(415 - 257)}; height:1px; background:#111;"></div>
+                <div contenteditable="true" oninput="updateHandoutField('teacher', this.innerText)" onblur="saveMetaToStorage()"
+                    title="点击填写任课老师" class="absolute text-center outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded transition-all"
+                    style="left:${pctX(257)}; top:${pctY(572)}; transform:translateY(-50%); width:${pctX(415 - 257)}; font-size:16px;line-height:1.4;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;border-bottom:1px solid #111;min-height:1.4em;">${teacherValue}</div>
                 <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(632)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">班&nbsp;主&nbsp;任：</div>
-                <div class="pointer-events-none absolute" style="left:${pctX(257)}; top:${pctY(636)}; width:${pctX(415 - 257)}; height:1px; background:#111;"></div>
+                <div contenteditable="true" oninput="updateHandoutField('head_teacher', this.innerText)" onblur="saveMetaToStorage()"
+                    title="点击填写班主任" class="absolute text-center outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded transition-all"
+                    style="left:${pctX(257)}; top:${pctY(632)}; transform:translateY(-50%); width:${pctX(415 - 257)}; font-size:16px;line-height:1.4;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;border-bottom:1px solid #111;min-height:1.4em;">${headTeacherValue}</div>
                 <div class="absolute select-none" style="left:${pctX(180)}; top:${pctY(693)}; font-size:16px;line-height:1;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;transform:translateY(-50%);">时&nbsp;间：</div>
-                <div class="pointer-events-none absolute" style="left:${pctX(257)}; top:${pctY(697)}; width:${pctX(415 - 257)}; height:1px; background:#111;"></div>
+                <div contenteditable="true" oninput="updateHandoutField('time', this.innerText)" onblur="saveMetaToStorage()"
+                    title="点击填写上课时间" class="absolute text-center outline-none hover:bg-white/70 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded transition-all"
+                    style="left:${pctX(257)}; top:${pctY(693)}; transform:translateY(-50%); width:${pctX(415 - 257)}; font-size:16px;line-height:1.4;color:#111;font-family:'SimHei','Heiti SC','Microsoft YaHei',sans-serif;border-bottom:1px solid #111;min-height:1.4em;">${timeValue}</div>
                 <div class="pointer-events-none absolute" style="left:${pctX(525)}; top:${pctY(778)}; width:${pctX(583 - 525)}; height:${pctY(828 - 778)}; background:#F7976F;"></div>
             </div>
         `;
     }
+
+    window.updateHandoutField = function (key, value) {
+        const fields = window.PaperStore.meta.handout_fields || {};
+        fields[key] = value;
+        window.PaperStore.meta.handout_fields = fields;
+        saveMetaToStorage();
+    };
 
     function getPaperPageFooterText(meta, pageIndex, totalPages) {
         if (meta.paper_type === 'handout') {

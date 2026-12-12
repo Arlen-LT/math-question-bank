@@ -910,10 +910,16 @@ def _paper_font_size(role: str) -> str:
     return rf"\fontsize{{{size:g}bp}}{{{leading:g}bp}}\selectfont"
 
 
-def _handout_cover_lines(paper_title: str, sub_title: str) -> list[str]:
+def _handout_cover_lines(paper_title: str, sub_title: str, handout_fields: dict | None = None) -> list[str]:
     """TikZ overlay cover page matching the supplied 试听讲义 Word template."""
     brand = _escape_paper_type_label(paper_title or "曹杨校区")
     topic = _escape_paper_type_label(sub_title) if sub_title else ""
+    fields = handout_fields or {}
+    handout_title = str(fields.get("title") or "").strip() or "试听讲义"
+    spaced_title = r"\hspace{0.6em}".join(_escape_paper_type_label(char) for char in handout_title)
+    teacher = _escape_paper_type_label(str(fields.get("teacher") or "").strip())
+    head_teacher = _escape_paper_type_label(str(fields.get("head_teacher") or "").strip())
+    lesson_time = _escape_paper_type_label(str(fields.get("time") or "").strip())
     lines = [
         r"\thispagestyle{empty}",
         r"\begin{tikzpicture}[remember picture,overlay,x=1pt,y=-1pt,shift={(current page.north west)}]",
@@ -921,7 +927,7 @@ def _handout_cover_lines(paper_title: str, sub_title: str) -> list[str]:
         r"  \fill[framefill,fill opacity=0.85] (87,215) rectangle (550,398);",
         r"  \draw[frameline,line width=2pt] (87,215) rectangle (550,398);",
         rf"  \node[text=titlegray,font=\heiti\bfseries\fontsize{{54}}{{54}}\selectfont] at (319,275) {{{brand}}};",
-        r"  \node[text=titlegray,font=\heiti\bfseries\fontsize{40}{40}\selectfont] at (319,342) {试\hspace{0.6em}听\hspace{0.6em}讲\hspace{0.6em}义};",
+        rf"  \node[text=titlegray,font=\heiti\bfseries\fontsize{{40}}{{40}}\selectfont] at (319,342) {{{spaced_title}}};",
     ]
     if topic:
         lines.append(
@@ -930,10 +936,13 @@ def _handout_cover_lines(paper_title: str, sub_title: str) -> list[str]:
     lines.extend([
         r"  \node[anchor=base west,font=\large] at (180,572) {任课老师：};",
         r"  \draw[line width=0.6pt] (257,576) -- (415,576);",
+        rf"  \node[anchor=base,font=\large] at (336,572) {{{teacher}}};",
         r"  \node[anchor=base west,font=\large] at (180,632) {班\hspace{0.45em}主\hspace{0.45em}任：};",
         r"  \draw[line width=0.6pt] (257,636) -- (415,636);",
+        rf"  \node[anchor=base,font=\large] at (336,632) {{{head_teacher}}};",
         r"  \node[anchor=base west,font=\large] at (180,693) {时\hspace{2.1em}间：};",
         r"  \draw[line width=0.6pt] (257,697) -- (415,697);",
+        rf"  \node[anchor=base,font=\large] at (336,693) {{{lesson_time}}};",
         r"  \fill[cornerorange] (525,778) rectangle (583,828);",
         r"\end{tikzpicture}",
         r"\null\newpage",
@@ -954,6 +963,7 @@ def build_latex_document(
     section_order: list | None = None,
     handout_notes: dict | None = None,
     handout_placements: dict | None = None,
+    handout_fields: dict | None = None,
 ) -> str:
     """
     Generate LaTeX source code based on exam-zh document class matching 试卷类模板.tex.
@@ -1183,7 +1193,8 @@ def build_latex_document(
         lines.append("")
     
     if paper_type == "handout":
-        lines.extend(_handout_cover_lines(paper_title, sub_title))
+        lines.append(r"\newgeometry{bottom=3.6cm}")
+        lines.extend(_handout_cover_lines(paper_title, sub_title, handout_fields))
     else:
         lines.append(r"\maketitle")
         if sub_title:
@@ -1454,7 +1465,7 @@ def build_latex_document(
                     stem_text = cleaned_content
 
                 space_val = item_solution_space_cm(item, q)
-                is_sol_spaced = (paper_type != "handout" and written_type and not include_answers
+                is_sol_spaced = (written_type and not include_answers
                                  and space_val > 0 and solution_space_line_count(item) is None)
                 figure_solution_box_height = figure_height_reserve_cm
                 figure_in_solution_box = bool(
@@ -1531,7 +1542,7 @@ def build_latex_document(
                 lines.append(r"\mathbankendquestionbody")
 
             # Inject solution space for detailed_answer questions on papers
-            if paper_type != "handout" and written_type and not include_answers:
+            if written_type and not include_answers:
                 space_val = item_solution_space_cm(item, q)
                 space_lines = solution_space_line_count(item)
                 if space_lines:

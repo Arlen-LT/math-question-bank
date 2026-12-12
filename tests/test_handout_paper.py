@@ -305,3 +305,30 @@ def test_handout_placements_override_sections_in_latex_and_word():
     )
     text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
     assert text.index("【基础练习】") < text.index("STEM2") < text.index("【巩固练习】") < text.index("STEM1")
+
+
+def test_handout_fields_render_on_cover_and_word():
+    fields = {"title": "授课讲义", "teacher": "王老师", "head_teacher": "李老师", "time": "周六 14:00"}
+    tex = build_latex_document(
+        "曹杨校区", "一元二次方程", "handout", [question(1, "single_choice")],
+        handout_fields=fields,
+    )
+    assert "授\\hspace{0.6em}课\\hspace{0.6em}讲\\hspace{0.6em}义" in tex
+    assert "王老师" in tex and "李老师" in tex and "周六 14:00" in tex
+
+    docx, _ = build_word_document(
+        "曹杨校区", "一元二次方程", "handout", [question(1, "single_choice")],
+        handout_fields=fields,
+    )
+    text = "\n".join(p.text for p in Document(io.BytesIO(docx)).paragraphs)
+    assert "任课老师：王老师" in text
+    assert "班主任：李老师" in text
+    assert "时间：周六 14:00" in text
+
+
+def test_handout_written_questions_keep_solution_space():
+    item = {"question": {
+        "id": 1, "question_type": "detailed_answer", "content": "求值。", "answer_markdown": "1",
+    }, "score": 5, "solution_space": "7.0"}
+    tex = build_latex_document("曹杨校区", "", "handout", [item], include_answers=False)
+    assert "\\mathbanksolutionspace{7.0cm}" in tex

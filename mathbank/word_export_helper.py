@@ -1328,6 +1328,7 @@ class WordExamBuilder:
         paper_type: str,
         show_secret: bool,
         show_notice: bool,
+        handout_fields: dict | None = None,
     ) -> None:
         is_exam_style = paper_type in {"exam", "exam_19"}
         is_handout = paper_type == "handout"
@@ -1356,11 +1357,13 @@ class WordExamBuilder:
             _set_run_font(run, 15, bold=True, cjk_font=CJK_TITLE_FONT)
 
         if is_handout:
+            fields = handout_fields or {}
+            handout_title = str(fields.get("title") or "").strip() or "试听讲义"
             handout_p = self.doc.add_paragraph()
             handout_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             handout_p.paragraph_format.space_before = Pt(4)
             handout_p.paragraph_format.space_after = Pt(4)
-            run = handout_p.add_run("试  听  讲  义")
+            run = handout_p.add_run("  ".join(handout_title))
             _set_run_font(run, 22, bold=True, cjk_font=CJK_TITLE_FONT)
 
         if subtitle:
@@ -1370,6 +1373,17 @@ class WordExamBuilder:
             subtitle_p.paragraph_format.space_after = Pt(4)
             run = subtitle_p.add_run(subtitle)
             _set_run_font(run, 12, bold=True, cjk_font=CJK_TITLE_FONT)
+
+        if is_handout:
+            fields = handout_fields or {}
+            for label, key in (("任课老师", "teacher"), ("班主任", "head_teacher"), ("时间", "time")):
+                field_p = self.doc.add_paragraph()
+                field_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                field_p.paragraph_format.space_before = Pt(8)
+                field_p.paragraph_format.space_after = Pt(0)
+                value = str(fields.get(key) or "").strip()
+                run = field_p.add_run(f"{label}：{value}" if value else f"{label}：________")
+                _set_run_font(run, 12, cjk_font=CJK_BODY_FONT)
 
         if is_exam_style:
             meta = self.doc.add_paragraph()
@@ -2376,6 +2390,7 @@ def build_word_document(
     section_order: list | None = None,
     handout_notes: dict | None = None,
     handout_placements: dict | None = None,
+    handout_fields: dict | None = None,
 ) -> tuple[bytes, dict]:
     """Build an A4 editable DOCX and return bytes plus conversion diagnostics."""
     prepared = [_prepare_question(item, uploads_dir) for item in questions_data]
@@ -2412,6 +2427,7 @@ def build_word_document(
         paper_type,
         show_secret,
         show_notice,
+        handout_fields=handout_fields,
     )
 
     grouped: dict[str, list[PreparedQuestion]] = {}
